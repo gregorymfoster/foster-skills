@@ -1,16 +1,20 @@
 ---
 name: foster-research-paper
-description: Pipeline from a research question to a published post on the personal research site (github.com/gregorymfoster/research). Researches primary sources, writes a cited writeup, humanizes it, audits links, adds minimal editorial illustrations, and publishes to GitHub Pages. Use when asked to "research and publish" or "write a research post".
+description: Pipeline from a research question to a finished research essay delivered as an artifact in the AI app you are running in (a Claude Artifact, or the host's equivalent). Researches primary sources, writes a cited writeup, humanizes it, audits links, adds minimal editorial illustrations, and renders it as one self-contained HTML page. It does not publish to GitHub Pages or push to the research site. Use when asked to "research and publish" or "write a research post".
 ---
 
 # Research paper
 
 Run the steps in order; a step starts only after the previous one meets its
-done criterion. The lead agent owns the argument, prose, and published result.
+done criterion. The lead agent owns the argument, prose, and finished artifact.
 It delegates the two phases marked below to subagents and inspects what they
 return rather than trusting their confidence.
 
 The style, humanize, and illustration guides in `references/` live next to this file. If they are missing (for example, when the skill was installed from its instructions alone), get them with `git clone --depth 1 https://github.com/gregorymfoster/foster-skills` into a temporary folder and read them from `foster-skills/skills/foster-research-paper/`.
+
+The research site repo (`~/code/research`, github.com/gregorymfoster/research) is a read-only reference: its canonical posts and images set the voice and illustration style. If it is not on disk, shallow-clone it into a temporary folder to read them. Never commit to it or push it; the essay ships as an artifact (Step 6).
+
+Keep working files (dossier, draft Markdown, image outline, prompt files, images) together in one working folder named after the post's slug, outside the research repo.
 
 ## Step 1: Research (subagent)
 
@@ -124,24 +128,36 @@ The style, humanize, and illustration guides in `references/` live next to this 
   hierarchy, and reader interest are part of the inspection gate alongside
   factual accuracy and information density.
 - Save the outline and one prompt file per image before generating, and
-  commit them beside the images so any image can be regenerated later.
-- Convert images to JPEG before committing; aim under 300 KB each.
+  keep them beside the images in the working folder so any image can be
+  regenerated later.
+- Convert images to JPEG; aim under 300 KB each, since they are embedded in
+  the artifact.
 - Done when every image serves with its labels spelled correctly and a
   side-by-side inspection against at least three canonical site images passes
   every check in the house-style reference. Regenerate a failed image from an
   edited prompt file; never patch over it.
 
-## Step 6: Publish
+## Step 6: Deliver as an artifact
 
-- Repo: `~/code/research` (github.com/gregorymfoster/research). Post format:
-  the repo README. Images go in `assets/illustrations/{slug}/` and are
-  referenced by absolute URL
-  (`https://research.gmfoster.com/assets/...`) so the markdown
-  renders anywhere it is copied.
-- Open the post with a short italic provenance note: which model and agent
+- Do not publish to GitHub Pages: no commit or push to the research repo, no
+  Pages build. The deliverable is an artifact in the AI app you are running
+  in.
+- Render the finished Markdown into one self-contained HTML page: a readable
+  essay layout (comfortable measure, serif or editorial body type, sentence-case
+  headings, styled links and figure captions), all CSS inline, no external
+  scripts or fonts that would break offline. Embed every illustration as a
+  base64 JPEG data URI so the page needs nothing hosted; where the host
+  supports multi-file artifacts, shipping the JPEGs as files beside
+  `index.html` is fine too. Every source link opens in a new tab.
+- Open the essay with a short italic provenance note: which model and agent
   wrote it, the date, and the human's role.
-- Commit and push `main`; Pages rebuilds on push.
-- Done when the live post URL returns 200, the new content is visible in
-  the served HTML, and every image URL returns 200. A first build on a new
-  site can wedge in "building"; re-trigger with
-  `gh api -X POST repos/gregorymfoster/research/pages/builds`.
+- Create the artifact with the host's own tool: in Claude, publish the HTML
+  as an Artifact and link it; in another app, use its artifact, canvas, or
+  preview feature for HTML. If the host has none, write the HTML to the
+  working folder and end with a `file://` link to open it in a browser.
+  Keep the Markdown draft in the working folder as the editable source.
+- Keep the chat message short: the essay's title, its one-sentence answer,
+  and the artifact link. Don't paste the essay into chat.
+- Done when the artifact opens, the full essay is present, every image
+  renders with its caption, and a spot-check of links shows they are
+  clickable and point where the Markdown said.

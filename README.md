@@ -4,8 +4,9 @@ Personal agent skills, one directory per skill under `skills/`. The repository i
 
 ## Skills
 
-- `foster-research-paper`: pipeline from a research question to a published,
-  illustrated post on the personal research site.
+- `foster-research-paper`: pipeline from a research question to a cited,
+  illustrated research essay, delivered as an artifact in the AI app you are
+  running in.
 - `foster-draft-review`: annotated HTML feedback on personal drafts, with the source
   left untouched and reviews archived locally for later comparison.
 - `foster-project-checkin`: a three-minute slide briefing on an AI-run
