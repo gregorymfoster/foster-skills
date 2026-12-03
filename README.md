@@ -4,6 +4,8 @@ Personal agent skills, one directory per skill under `skills/`. The repository i
 
 ## Skills
 
+- `foster-grill`: stress-tests a plan one question at a time, explains the
+  tradeoffs, and records the user's decisions.
 - `foster-research-paper`: pipeline from a research question to a cited,
   illustrated research essay, delivered as an artifact in the AI app you are
   running in.
