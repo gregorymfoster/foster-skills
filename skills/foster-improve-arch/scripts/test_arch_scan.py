@@ -89,6 +89,19 @@ class ImportTests(unittest.TestCase):
         })
         self.assertTrue(any('1 relative imports could not be resolved' in c for c in result['caveats']))
 
+    def test_outside_packages_are_counted_by_reach(self):
+        project = Project(self).write({
+            'web/a.ts': "import { z } from 'zod'\nimport fs from 'node:fs'\nimport x from '@scope/pkg/deep'\n",
+            'web/b.ts': "import { z } from 'zod'\nimport y from '@scope/pkg'\nimport './a'\n",
+            'api/c.py': 'import requests\nimport os\nfrom . import d\n',
+            'api/d.py': 'from requests import get\n',
+            'jobs/e.py': 'import requests.adapters\n',
+            'web/a.test.ts': "import { z } from 'zod'\n",
+        })
+        result, _ = project.scan()
+        self.assertEqual([(e['package'], e['files'], e['components']) for e in result['externals']],
+                         [('requests', 3, 2), ('@scope/pkg', 2, 1), ('zod', 2, 1)])
+
     def test_rust_go_swift_and_jvm(self):
         project = Project(self).write({
             'Cargo.toml': '[package]\nname = "engine"\n',

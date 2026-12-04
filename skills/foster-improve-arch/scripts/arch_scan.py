@@ -48,6 +48,11 @@ TESTS = re.compile(
 ENTRY_NAMES = {'index', '__init__', 'mod', 'lib', 'main'}  # files whose job is to be a front door
 FIX_SUBJECT = re.compile(r'\b(fix(es|ed)?|bug|hotfix|regression|revert)\b', re.I)
 MAX_FILE_BYTES = 1_000_000
+NODE_BUILTINS = set('assert async_hooks buffer child_process cluster crypto dns events fs http http2 https module net os '
+                    'path perf_hooks process querystring readline stream string_decoder timers tls url util vm '
+                    'worker_threads zlib'.split())
+ASSET = re.compile(r'\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|json|md|mdx|txt|woff2?|ya?ml|html|wasm)(\?.*)?$')
+STDLIB = set(getattr(sys, 'stdlib_module_names', ())) | {'__future__'}
 
 
 # ---------------------------------------------------------------- the tree
@@ -149,7 +154,7 @@ def loads_jsonc(text):
 # Each resolver takes a tree and returns {importer: set(targets)}. A target is a
 # source file, or a directory when the language imports whole packages.
 
-def python_imports(tree):
+def python_imports(tree, notes):
     files = [p for p, lang in tree.lang.items() if lang == 'python']
     tops = collections.defaultdict(set)  # a name -> the folders in which that module or package sits
     for path in files:
@@ -189,13 +194,17 @@ def python_imports(tree):
                 bases = sorted(tops.get(parts[0], ()), key=lambda b: (near(b), b))
             else:
                 continue
+            resolved = False
             for base in bases:
                 # 'from pkg import name' means the submodule when there is one, else the package itself.
                 hits = {module(base, parts + [name]) for name in names} if names else {module(base, parts)}
                 hits.discard(None)
                 if hits:
                     found |= hits
+                    resolved = True
                     break
+            if not resolved and not dots and parts[0] not in STDLIB:
+                notes['external'][parts[0]].add(path)
         found.discard(path)
         edges[path] = found
     return edges
@@ -237,7 +246,7 @@ def js_imports(tree, notes):
         here = parent(importer)
         if spec.startswith('.'):
             target = as_file(join(here, spec))
-            if target is None and not re.search(r'\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|json|md|mdx|txt|woff2?|ya?ml|html|wasm)(\?.*)?$', spec):
+            if target is None and not ASSET.search(spec):
                 notes['unresolved'] += 1
             return target
         folder = here
@@ -263,6 +272,10 @@ def js_imports(tree, notes):
                 if not folder:
                     break
                 folder = parent(folder)
+        name = '/'.join(spec.split('/')[:2 if spec.startswith('@') else 1])
+        name = name[5:] if name.startswith('node:') else name
+        if re.match(r'@?[\w.-]', name) and not name.startswith('@/') and name not in NODE_BUILTINS and not ASSET.search(spec):
+            notes['external'][name].add(importer)
         return None
 
     edges = {}
@@ -274,7 +287,7 @@ def js_imports(tree, notes):
     return edges
 
 
-def go_imports(tree):
+def go_imports(tree, notes):
     modules = []  # (module path, folder)
     for mod in tree.by_name.get('go.mod', []):
         m = re.search(r'^module\s+(\S+)', tree.text(mod), re.M)
@@ -296,6 +309,9 @@ def go_imports(tree):
                     if target and target in tree.dirs and target != parent(path):
                         found.add(target)
                     break
+            else:
+                if '.' in spec.split('/')[0]:
+                    notes['external']['/'.join(spec.split('/')[:3])].add(path)
         edges[path] = found
     return edges
 
@@ -363,6 +379,9 @@ def swift_imports(tree, notes):
     for path in files:
         text = re.sub(r'//[^\n]*', '', tree.text(path))
         words[path] = set(re.findall(r'\b[A-Z]\w{2,}\b', text))
+        for name in re.findall(r'^\s*(?:@\w+\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)', text, re.M):
+            if name not in ('Foundation', 'Swift'):
+                notes['external'][name].add(path)
         if path not in tree.tests:
             for name in decl.findall(text):
                 declared[name].add(path)
@@ -530,12 +549,12 @@ def strongly_connected(graph):
 def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_shared=3):
     """Measure the project at root. Returns (result for JSON, file-level import edges)."""
     tree = Tree(root)
-    notes = {'unresolved': 0, 'inferred': []}
+    notes = {'unresolved': 0, 'inferred': [], 'external': collections.defaultdict(set)}
     source = sorted(p for p in tree.lang if p not in tree.tests)
     loc = {p: sum(1 for line in tree.text(p).splitlines() if line.strip()) for p in tree.lang}
 
     edges = {}
-    for found in (python_imports(tree), js_imports(tree, notes), go_imports(tree), rust_imports(tree),
+    for found in (python_imports(tree, notes), js_imports(tree, notes), go_imports(tree, notes), rust_imports(tree),
                   swift_imports(tree, notes), jvm_imports(tree), include_imports(tree)):
         edges.update(found)
     # Structure is about production code: tests may reach anywhere, and nothing should depend on them.
@@ -594,8 +613,8 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
     couplings = []
     for (a, b), shared in together.items():
         degree = shared / (counted[a] + counted[b] - shared)
-        if shared >= min_shared and degree >= 0.3:
-            linked = b in edges.get(a, ()) or a in edges.get(b, ())
+        linked = b in edges.get(a, ()) or a in edges.get(b, ())
+        if shared >= min_shared and degree >= 0.3 and not (linked and comp(a) == comp(b)):
             couplings.append({'a': a, 'b': b, 'shared': shared, 'degree': round(degree, 2),
                               'cross': comp(a) != comp(b), 'hidden': not linked})
     couplings.sort(key=lambda c: (not (c['hidden'] and c['cross']), not c['cross'], -c['shared'], -c['degree'], c['a']))
@@ -659,6 +678,15 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
     largest = sorted(({'file': p, 'loc': loc[p], 'commits': churn[p]} for p in source),
                      key=lambda f: (-f['loc'], f['file']))
 
+    externals = []
+    for package, users in notes['external'].items():
+        users = {p for p in users if p not in tree.tests}
+        areas = collections.Counter(comp(p) for p in users)
+        if len(users) >= 2:
+            externals.append({'package': package, 'files': len(users), 'components': len(areas),
+                              'mostly_in': [name for name, _ in areas.most_common(3)]})
+    externals.sort(key=lambda e: (-e['components'], -e['files'], e['package']))
+
     measured = [c for c in components if c['exposure'] is not None]
     weight = sum(c['loc'] for c in measured)
     shallow = git(root, 'rev-parse', '--is-shallow-repository')
@@ -696,6 +724,7 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
         'largest': largest[:25],
         'wide': wide[:25],
         'thin': thin[:25],
+        'externals': externals[:40],
         'caveats': notes['inferred'] + (
             [f"{notes['unresolved']} relative imports could not be resolved; the import graph is missing those edges."]
             if notes['unresolved'] else []) + (
@@ -768,7 +797,7 @@ def table(rows, header):
 
 def render(result, baseline=None, top=12, broken=None):
     out, board, hist = [], result['scoreboard'], result['history']
-    span = (f"{hist['commits']} commits since {result['since']}" if hist else 'no git history')
+    span = (f"{hist['commits']} source changes since {result['since']}" if hist else 'no git history')
     out += [f"# Architecture scan: {result['project']}", '',
             f"{result['date']} · {board['source_files']} source files, {board['source_lines']:,} lines · "
             f"{len(result['components'])} components (folders {result['depth']} deep) · {span} · "
@@ -853,6 +882,12 @@ def render(result, baseline=None, top=12, broken=None):
             'Much depends on these components and they change often, so each change ripples. '
             'Either settle their interface or stop so much from depending on them.',
             [f'- {name}' for name in result['painful']])
+
+    section('Outside packages by reach',
+            'How far each outside package reaches into the code. A framework, database client or vendor SDK that '
+            'shows up in many components is a detail the whole system now knows about.',
+            table([[e['files'], e['components'], e['package'], ', '.join(e['mostly_in'])] for e in result['externals'][:top]],
+                  ['files', 'components', 'package', 'mostly in']) if result['externals'] else [])
 
     section('Widest interfaces', 'Files that offer the most names. A wide file is often a grab bag, and callers '
             'depend on all of it to use a little.',
