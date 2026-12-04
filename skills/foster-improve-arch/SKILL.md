@@ -13,7 +13,7 @@ Three ideas carry the whole review ([references/two-books.md](references/two-boo
 2. **Weigh by where the work is.** Complexity nobody touches is nearly free. The git history says where the time goes, so start there.
 3. **Everything has to pay for itself.** Each layer, interface and abstraction adds something to learn. Proposing to delete or merge is as welcome as proposing to add.
 
-The scanner (`scripts/arch_scan.py`) and the references live next to this file. If they are missing (for example, when the skill was installed from its instructions alone), get them with `git clone --depth 1 https://github.com/gregorymfoster/foster-skills` into a temporary folder and use them from `foster-skills/skills/foster-improve-arch/`. If that is blocked too, do step 2 by hand: `git log --since="12 months ago" --name-only --format=` piped through `sort | uniq -c | sort -rn` for the most-changed files, `git show --stat` on recent feature commits for how far changes spread, and the import lines of the core files for direction.
+The scanner (`scripts/arch_scan.py`) and the references live next to this file. If they are missing (for example, when the skill was installed from its instructions alone), get them with `git clone --depth 1 https://github.com/gregorymfoster/foster-skills` into a temporary folder and use them from `foster-skills/skills/foster-improve-arch/`. If the clone is blocked, or running a downloaded script is refused, do step 2 by hand: `git log --since="12 months ago" --name-only --format=` piped through `sort | uniq -c | sort -rn` for the most-changed files, `git show --stat` on recent feature commits for how far changes spread, and the import lines of the core files for direction.
 
 ## 1. Learn the project and what is coming
 

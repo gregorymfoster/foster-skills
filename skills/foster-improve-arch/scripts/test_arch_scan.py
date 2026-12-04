@@ -110,7 +110,8 @@ class ImportTests(unittest.TestCase):
             'web/a.ts': "import { z } from 'zod'\nimport fs from 'node:fs'\nimport x from '@scope/pkg/deep'\n",
             'web/b.ts': "import { z } from 'zod'\nimport y from '@scope/pkg'\nimport './a'\n",
             'api/c.py': 'import requests\nimport os\nfrom . import d\n',
-            'api/d.py': 'from requests import get\n',
+            'api/d.py': 'from requests import get\nimport os\nimport json\n',
+            'jobs/f.py': 'import json\n',
             'jobs/e.py': 'import requests.adapters\n',
             'web/a.test.ts': "import { z } from 'zod'\n",
         })
