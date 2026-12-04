@@ -36,6 +36,15 @@ Personal agent skills, one directory per skill under `skills/`. The repository i
   `foster-assess-business`. Reads the same private `founders.md` and
   `principles.md`.
 
+- `foster-improve-arch`: reviews a codebase's architecture against *Clean
+  Architecture* and *A Philosophy of Software Design*. Measures the import graph
+  and a year of git history (hotspots, changes that spread, files that change
+  together with no import between them, cycles, dependencies that point the
+  wrong way), reads where the work actually happens, rates eight lenses, and
+  returns three to seven ranked proposals, each with evidence, a sketch and a
+  first step. Keeps a ledger and a checkable rules file in the project so the
+  bar holds between runs.
+
 ## Install
 
 **Claude Code**
