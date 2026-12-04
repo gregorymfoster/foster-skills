@@ -8,7 +8,7 @@
     {
       "name": "foster-skills",
       "description": "Personal agent skills for stress-testing plans, writing research posts, reviewing drafts, running project check-ins, fuzz-testing app interfaces, reviewing software architecture, and generating and assessing startup ideas.",
-      "version": "2.12.0",
+      "version": "2.13.0",
       "author": {
         "name": "Greg Foster"
       },

@@ -36,14 +36,16 @@ Personal agent skills, one directory per skill under `skills/`. The repository i
   `foster-assess-business`. Reads the same private `founders.md` and
   `principles.md`.
 
-- `foster-improve-arch`: reviews a codebase's architecture against *Clean
+- `foster-improve-arch`: reviews any codebase's architecture against *Clean
   Architecture* and *A Philosophy of Software Design*. Measures the import graph
   and a year of git history (hotspots, changes that spread, files that change
   together with no import between them, cycles, dependencies that point the
   wrong way), reads where the work actually happens, rates eight lenses, and
   returns three to seven ranked proposals, each with evidence, a sketch and a
   first step. Keeps a ledger and a checkable rules file in the project so the
-  bar holds between runs.
+  bar holds between runs. The scanner is one Python file (3.8 or later, no
+  packages) that reads Python, JavaScript and TypeScript, Go, Rust, Swift, Java,
+  Kotlin, C#, C and C++, PHP, Ruby and Dart.
 
 ## Install
 
@@ -88,6 +90,15 @@ grok plugin install foster-skills@foster-skills
 ```
 
 Pull changes later with `grok plugin marketplace update foster-skills`. Grok also picks up skills from Claude Code installs, so if the Claude Code plugin is already installed you may not need this.
+
+**Any other agent**
+
+The skills follow the open [Agent Skills](https://agentskills.io) format, so an agent without a plugin system can still use them. Codex, Gemini CLI and GitHub Copilot read skills from `~/.agents/skills/` (yours) or `.agents/skills/` in a project (shared with the team). Copy or symlink a whole skill folder there, scripts and references included:
+
+```bash
+mkdir -p ~/.agents/skills
+ln -s "$(pwd)/skills/foster-improve-arch" ~/.agents/skills/foster-improve-arch
+```
 
 **claude.ai**
 

@@ -4,6 +4,17 @@ Eight questions to put to the codebase. Each has what the books say, where to lo
 
 Rate each lens **Strong**, **Sound**, **Slipping** or **Weak**, with one line of evidence. Say "not examined" where you didn't look.
 
+Contents:
+
+1. Does the structure follow the way the system changes?
+2. Which way do the dependencies point?
+3. Are the modules deep?
+4. Does every layer and boundary earn its keep?
+5. Does the code say what the system is?
+6. Can errors and special cases be designed away?
+7. Are the tests part of the design?
+8. Is the investment going where the work is?
+
 ## 1. Does the structure follow the way the system changes?
 
 **Books.** Gather what changes for the same reason and at the same time; separate what changes for different reasons (CA 7 and 13: single responsibility by actor, common closure). The first symptom of complexity is change amplification (PoSD 2). Structure that mirrors the order things run in (read, then process, then write) spreads one piece of knowledge across the steps (PoSD 5, temporal decomposition).
