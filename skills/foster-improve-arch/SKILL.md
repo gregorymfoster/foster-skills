@@ -23,7 +23,9 @@ Read the README, `CLAUDE.md`, `AGENTS.md`, `docs/`, any ADRs, and `docs/arch/led
 - Its main parts and how a request flows through them.
 - What is likely to change next: the roadmap, open issues, the latest check-in, the subjects of the last twenty commits. The architecture should bend toward the changes that are coming, so these are what proposals get judged against.
 
-Review one repository, or one app in a monorepo, per run. If Greg named a focus (a folder, a coming feature, one lens), narrow to it. Don't stop to ask what's coming: infer it from recent history and say what you assumed.
+Review one repository per run. If Greg named a focus (a folder, a coming feature, one lens), narrow to it. In a monorepo with no focus, scan the whole thing, then go deep on the one or two apps where the history says the work is. Don't stop to ask what's coming: with no roadmap, the subjects of recent commits are enough. Put what you assumed at the top of the review.
+
+Check that this is the live copy. Compare the last commit's date with today, and look for a note that the project moved or was archived. If the checkout looks stale, say so in the review's first lines and carry on.
 
 If there is a ledger, start by checking it: which open proposals landed, which rules still hold, which way the scoreboard moved. Anything that slipped goes at the top of the review.
 
@@ -34,15 +36,15 @@ python3 <skill-directory>/scripts/arch_scan.py <project> --json <work-folder>/sc
   [--baseline docs/arch/<last-date>/scan.json] [--rules docs/arch/rules.txt]
 ```
 
-It reads the import graph and a year of history and prints: hotspots (large files that change often), how far a change spreads, files that change together with no import between them, dependency cycles, each component's stability and exposure, dependencies that point at less stable code, how far each outside package reaches, the widest interfaces and the thinnest files. Each section says how to read it. It parses imports for Python, JavaScript and TypeScript, Go, Rust, Swift (inferred), Java and Kotlin, C-family includes and Ruby; other languages get the history sections only.
+It reads the import graph and a year of history and prints: hotspots (large files that change often), how far a change spreads, files that change together with no import between them, dependency cycles, each component's stability and exposure, dependencies that point at less stable code, how far each outside package reaches, the widest interfaces and the thinnest files. Each section says how to read it. It parses imports for Python, JavaScript and TypeScript, Go, Rust, Swift (inferred), Java and Kotlin, C-family includes, Ruby and stylesheets; other languages get the history sections only. The history follows a file across moves, leaves out bulk commits of more than 30 files, and counts settings files (JSON, YAML, TOML, SQL) when it looks at what changes together.
 
-Every number is a place to go and read, not a finding. If the clone is shallow the output says so: run `git fetch --unshallow` and scan again. Pass a subfolder to review one app, and `--depth` if the components it chose are too coarse or too fine. Use the project's own tools too when it has them (a dependency linter, `madge`, `cargo modules`, Xcode targets).
+Every number is a place to go and read, not a finding. If the clone is shallow the output says so: run `git fetch --unshallow` and scan again. Pass a subfolder to review one app. It picks components by splitting big folders and keeping small ones whole; pass `--depth` if that cut is too coarse or too fine. Use the project's own tools too when it has them (a dependency linter, `madge`, `cargo modules`, Xcode targets).
 
 ## 3. Read where the work is
 
 The scan tells you where to look. Now read, in full:
 
-- The top five hotspots, and both files of every hidden pair near the top.
+- The top five hotspots, and both files of every hidden pair near the top. Skim a hotspot that is data, generated or about to be thrown away, and say you did.
 - The front doors of the biggest components and the place where the app is wired together at startup.
 
 Then do three things the scan can't:
@@ -78,7 +80,7 @@ Done when every surviving proposal names the files, cites checkable evidence, ha
 
 ## 6. Write the review
 
-Follow [references/report.md](references/report.md): verdict, the one thing to do first, what moved since last time, the scorecard, the proposals, what to keep, what to leave alone, and at most three questions that are Greg's to answer. Greg skims, so keep to its word limits and explain each proposal in plain words: what hurts, what gets easier. The principle is a tag, not the argument.
+Follow [references/report.md](references/report.md): verdict, the one thing to do first, what moved since last time, what you assumed, the scorecard, the proposals, what to keep, what to leave alone, and at most three questions that are Greg's to answer. Greg skims, so keep to its word limits and explain each proposal in plain words: what hurts, what gets easier. The principle is a tag, not the argument.
 
 Save it as `docs/arch/<YYYY-MM-DD>/review.md` with `scan.json` beside it, and update `docs/arch/ledger.md`: add the scoreboard row and the new proposals as "proposed". Follow the project's own rules about committing. In a Claude project, also publish or attach the review so Greg can read it on his phone.
 

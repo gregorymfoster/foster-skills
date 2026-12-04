@@ -79,15 +79,31 @@ class ImportTests(unittest.TestCase):
             'packages/kit/package.json': '{"name": "@acme/kit"}',
             'packages/kit/src/index.ts': 'export const kit = 1\n',
             'src/uses-kit.ts': "import { kit } from '@acme/kit'\nimport gone from './missing'\n",
+            'src/styles.css': "@import './theme.css';\n@import url('https://fonts.example/x.css');\n",
+            'src/theme.css': ':root {}\n',
         })
         result, edges = project.scan()
         self.assertEqual({a: sorted(b) for a, b in edges.items() if b}, {
-            'src/main.ts': ['src/app/start.ts', 'src/lib/index.ts'],
+            'src/main.ts': ['src/app/start.ts', 'src/lib/index.ts', 'src/styles.css'],
+            'src/styles.css': ['src/theme.css'],
             'src/app/start.ts': ['src/app/model.tsx', 'src/lib/format.ts'],
             'src/lib/index.ts': ['src/lib/format.ts'],
             'src/uses-kit.ts': ['packages/kit/src/index.ts'],
         })
         self.assertTrue(any('1 relative imports could not be resolved' in c for c in result['caveats']))
+
+    def test_imports_of_types_alone_do_not_make_a_cycle(self):
+        files = {
+            'web/screen.ts': "import { load } from '../data/store'\nexport type Row = { id: string }\n",
+            'data/store.ts': "import type { Row } from '../web/screen'\nexport const load = (): Row[] => []\n",
+        }
+        result, edges = Project(self).write(files).scan()
+        self.assertEqual(sorted(edges['data/store.ts']), ['web/screen.ts'])      # still a dependency
+        self.assertEqual((result['file_cycles'], result['component_cycles']), ([], []))
+        files['data/store.ts'] = "import { Row } from '../web/screen'\nexport const load = (): Row[] => []\n"
+        result, _ = Project(self).write(files).scan()
+        self.assertEqual(result['file_cycles'], [['data/store.ts', 'web/screen.ts']])
+        self.assertEqual([c['components'] for c in result['component_cycles']], [['data/', 'web/']])
 
     def test_outside_packages_are_counted_by_reach(self):
         project = Project(self).write({
@@ -159,8 +175,6 @@ class StructureTests(unittest.TestCase):
         core = by_name['app/core/']
         self.assertEqual((core['fan_in'], core['fan_out']), (3, 1))   # widgets, screen, store -> core; core -> widgets
         self.assertEqual(core['instability'], 0.25)
-        self.assertEqual(core['exposure'], 1.0)                       # both of its files are imported from outside
-        self.assertEqual(by_name['app/ui/']['exposure'], 1.0)
         self.assertEqual(by_name['app/']['instability'], 1.0)
         self.assertEqual([c['components'] for c in result['component_cycles']], [['app/core/', 'app/ui/']])
         lightest = result['component_cycles'][0]['edges'][0]
@@ -170,10 +184,31 @@ class StructureTests(unittest.TestCase):
         self.assertEqual((wrong['from'], wrong['to']), ('app/core/', 'app/ui/'))
         self.assertEqual(result['scoreboard']['component_cycles'], 1)
 
-    def test_depth_is_chosen_from_the_tree(self):
-        project = Project(self).write({f'src/{area}/{name}.py': 'x = 1\n' * 10
-                                       for area in ('billing', 'catalog', 'search', 'users') for name in 'ab'})
-        self.assertEqual(project.scan()[0]['depth'], 2)
+    def test_big_folders_are_split_into_components_and_small_ones_kept_whole(self):
+        files = {f'apps/{app}/{name}.py': 'x = 1\n' * 10 for app in ('admin', 'api', 'jobs', 'web') for name in 'ab'}
+        files.update({'lib/dates.py': 'x = 1\n' * 5, 'lib/text/slug.py': 'x = 1\n' * 5, 'setup.py': 'x = 1\n'})
+        project = Project(self).write(files)
+        names = lambda result: [c['name'] for c in result['components']]
+        self.assertEqual(names(project.scan()[0]), ['./', 'apps/admin/', 'apps/api/', 'apps/jobs/', 'apps/web/', 'lib/'])
+        self.assertEqual(names(project.scan(depth=1)[0]), ['./', 'apps/', 'lib/'])
+        self.assertIn('folders 1 deep', scanner.render(project.scan(depth=1)[0]))
+
+    def test_exposure_is_measured_only_where_files_work_as_one_unit(self):
+        project = Project(self).write({
+            'engine/front.py': 'from engine import parse\nfrom engine import plan\n',
+            'engine/parse.py': 'from engine import tokens\n',
+            'engine/plan.py': 'from engine import tokens\n',
+            'engine/tokens.py': '',
+            'engine/cache.py': '',
+            'lib/dates.py': '', 'lib/money.py': '', 'lib/slug.py': '', 'lib/retry.py': '',
+            'cli/run.py': 'from engine import front\nfrom lib import dates\nfrom lib import money\n',
+        })
+        result, _ = project.scan()
+        by_name = {c['name']: c for c in result['components']}
+        self.assertEqual(by_name['engine/']['exposure'], 0.2)     # one front door out of five files
+        self.assertEqual(by_name['engine/']['front_doors'], ['engine/front.py'])
+        self.assertIsNone(by_name['lib/']['exposure'])            # independent modules: no door to measure
+        self.assertEqual(result['scoreboard']['avg_exposure_pct'], 20)
 
     def test_thin_and_wide_files(self):
         wide = ''.join(f'export const v{i} = {i}\n' for i in range(11)) + 'export { a, b } from "./real"\n'
@@ -215,7 +250,9 @@ class HistoryTests(unittest.TestCase):
 
     def test_hotspots_spread_and_hidden_coupling(self):
         result, _ = self.project().scan()
-        self.assertEqual(result['history'], {'commits': 6, 'oversized_skipped': 1, 'shallow': False})
+        self.assertEqual(result['history'], {'commits': 6, 'all_commits': 7, 'oversized_skipped': 1, 'shallow': False})
+        self.assertIn('7 commits since 12 months ago, 6 of them changing source (1 bulk commits left out)',
+                      scanner.render(result))
         top = result['hotspots'][0]
         self.assertEqual((top['file'], top['commits'], top['fixes']), ('api/routes.py', 6, 3))
         self.assertEqual(result['spread'], {'one': 1, 'two': 4, 'three_plus': 1})
@@ -244,14 +281,39 @@ class HistoryTests(unittest.TestCase):
 
         project.commit({'api/db.py': 'import routes\nimport web_bridge\n', 'api/web_bridge.py': ''})
         rules.write_text('api/** !-> api/web_bridge.py\n', encoding='utf-8')
-        code, text = run('--baseline', str(first), '--rules', str(rules), '--check')
-        self.assertEqual(code, 1)
-        self.assertIn('BROKEN api/** !-> api/web_bridge.py: api/db.py imports api/web_bridge.py', text)
-        self.assertRegex(text, r'\n\s*45\s+44\s+up\s+Source files')
-        rules.write_text('web/ !-> api/\n', encoding='utf-8')
-        code, text = run('--rules', str(rules), '--check')
+        broken = 'BROKEN api/** !-> api/web_bridge.py: api/db.py imports api/web_bridge.py\n'
+        code, text = run('--baseline', str(first), '--rules', str(rules))
         self.assertEqual(code, 0)
-        self.assertIn('All rules hold.', text)
+        self.assertIn('## Rules\n\nThe rules this project agreed to hold.\n\n- ' + broken, text)
+        self.assertRegex(text, r'\n\s*45\s+44\s+up\s+Source files')
+        self.assertRegex(text, r'\n\s*1\s+-\s+Broken rules')
+        self.assertEqual(run('--rules', str(rules), '--check'), (1, broken))   # a hook gets the answer alone
+        rules.write_text('web/ !-> api/\n', encoding='utf-8')
+        self.assertEqual(run('--rules', str(rules), '--check'), (0, 'All architecture rules hold.\n'))
+        self.assertIn('## Rules\n\nAll rules hold.\n', run('--rules', str(rules))[1])
+
+    def test_a_moved_file_keeps_its_history(self):
+        project = Project(self, use_git=True)
+        body = ''.join(f'line {i}\n' for i in range(30))
+        project.commit({'old/place/engine.py': body, 'old/other.py': 'x = 1\n'})
+        project.commit({'old/place/engine.py': body + 'two = 2\n'}, 'Fix the engine')
+        project.git('mv', 'old', 'new')
+        project.git('commit', '-q', '-m', 'Move everything')
+        project.commit({'new/place/engine.py': body + 'two = 2\nthree = 3\n'})
+        result, _ = project.scan()
+        self.assertEqual([(h['file'], h['commits'], h['fixes']) for h in result['hotspots']],
+                         [('new/place/engine.py', 4, 1), ('new/other.py', 2, 0)])
+
+    def test_settings_files_count_when_looking_at_what_changes_together(self):
+        project = Project(self, use_git=True)
+        for n in range(3):   # a new site means a line of code and a line of settings, every time
+            project.commit({'worker/sites.ts': f'export const sites = {n}\n', 'deploy/sites.json': f'[{n}]\n',
+                            'package-lock.json': f'{{"n": {n}}}\n'})
+        result, _ = project.scan()
+        self.assertEqual([(c['a'], c['b'], c['shared'], c['config']) for c in result['couplings']],
+                         [('deploy/sites.json', 'worker/sites.ts', 3, True)])
+        self.assertEqual(result['scoreboard']['hidden_couplings'], 0)   # the scoreboard counts code pairs only
+        self.assertRegex(scanner.render(result), r'3\s+1\.0\s+config\s+cross\s+deploy/sites\.json  \+  worker/sites\.ts')
 
     def test_a_folder_outside_git_still_scans(self):
         project = Project(self).write({'a.py': 'import b\n', 'b.py': ''})

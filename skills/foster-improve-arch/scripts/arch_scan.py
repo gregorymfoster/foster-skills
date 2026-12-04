@@ -30,6 +30,7 @@ LANG_BY_EXT = {
     '.java': 'jvm', '.kt': 'jvm', '.kts': 'jvm', '.scala': 'jvm',
     '.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.cxx': 'c', '.hpp': 'c', '.hh': 'c', '.m': 'c', '.mm': 'c',
     '.rb': 'ruby',
+    '.css': 'css', '.scss': 'css', '.sass': 'css', '.less': 'css',
     # Counted for size and history, but their imports are not parsed.
     '.php': 'other', '.cs': 'other', '.dart': 'other', '.ex': 'other', '.exs': 'other', '.lua': 'other',
     '.sh': 'other', '.zig': 'other', '.hs': 'other', '.clj': 'other', '.ml': 'other', '.r': 'other', '.jl': 'other',
@@ -38,6 +39,9 @@ JS_EXTS = ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue',
 VENDORED = {'node_modules', 'vendor', 'third_party', 'Pods', 'Carthage', 'bower_components', 'site-packages', '.venv', 'venv'}
 BUILD_DIRS = {'.git', 'dist', 'build', 'out', 'target', '.next', '.nuxt', '.svelte-kit', '.turbo', '__pycache__',
               'DerivedData', '.build', 'coverage', '.gradle', '.idea', '.terraform', '.tox', '.mypy_cache'}
+# Not code, but they hold decisions the code shares, so they count when looking at what changes together.
+CONFIG = re.compile(r'\.(json|jsonc|toml|ya?ml|sql|graphql|proto)$|(^|/)(Dockerfile|Makefile|justfile)$')
+LOCKS = re.compile(r'(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml)$|\.lock$|\.tsbuildinfo$')
 GENERATED = re.compile(r'\.min\.js$|\.generated\.|\.gen\.|_pb2(_grpc)?\.py$|\.pb\.go$|\.d\.ts$|(^|/)generated/')
 TESTS = re.compile(
     r'(^|/)(tests?|Tests?|__tests__|specs?|e2e|cypress|playwright|fixtures|testdata|__mocks__|mocks|UITests)/'
@@ -51,7 +55,7 @@ MAX_FILE_BYTES = 1_000_000
 NODE_BUILTINS = set('assert async_hooks buffer child_process cluster crypto dns events fs http http2 https module net os '
                     'path perf_hooks process querystring readline stream string_decoder timers tls url util vm '
                     'worker_threads zlib'.split())
-ASSET = re.compile(r'\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|json|md|mdx|txt|woff2?|ya?ml|html|wasm)(\?.*)?$')
+ASSET = re.compile(r'\.(svg|png|jpe?g|gif|webp|avif|ico|json|md|mdx|txt|woff2?|ya?ml|html|wasm)(\?.*)?$')
 STDLIB = set(getattr(sys, 'stdlib_module_names', ())) | {'__future__'}
 
 
@@ -78,7 +82,8 @@ def list_files(root):
             dirs[:] = [d for d in dirs if d not in BUILD_DIRS and d not in VENDORED]
             rel = os.path.relpath(folder, root)
             paths += [name if rel == '.' else f'{rel}/{name}'.replace(os.sep, '/') for name in names]
-    return sorted(p for p in paths if not VENDORED.intersection(p.split('/')[:-1]))
+    # Vendored code is someone else's, and dot-folders hold tooling rather than the system.
+    return sorted(p for p in paths if not any(d in VENDORED or d.startswith('.') for d in p.split('/')[:-1]))
 
 
 class Tree:
@@ -98,6 +103,8 @@ class Tree:
             if lang and not GENERATED.search(path):
                 self.lang[path] = lang
         self.tests = {p for p in self.lang if TESTS.search(p)}
+        self.config = {p for p in self.all if CONFIG.search(p) and not LOCKS.search(p) and not GENERATED.search(p)
+                       and not TESTS.search(p)}
         self._text = {}
         self.by_name = collections.defaultdict(list)
         for path in self.all:
@@ -280,9 +287,20 @@ def js_imports(tree, notes):
 
     edges = {}
     pattern = re.compile(r'''\bfrom\s*['"]([^'"\n]+)['"]|\b(?:import|require)\s*\(?\s*['"]([^'"\n]+)['"]''')
+    types_only = re.compile(r'''\b(?:import|export)\s+type\s+[^;'"]*?\bfrom\s*['"]([^'"\n]+)['"]''')
     for path in files:
-        found = {resolve(a or b, path) for a, b in pattern.findall(tree.text(path))}
-        found -= {None, path}
+        text = tree.text(path)
+        seen = collections.Counter(a or b for a, b in pattern.findall(text))
+        typed = collections.Counter(types_only.findall(text))
+        found, at_runtime = set(), set()
+        for spec, times in seen.items():
+            target = resolve(spec, path)
+            if target and target != path:
+                found.add(target)
+                if typed[spec] < times:
+                    at_runtime.add(target)
+        # 'import type' compiles away: still a dependency on the other file's shape, but never a real cycle.
+        notes['type_only'] |= {(path, target) for target in found - at_runtime}
         edges[path] = found
     return edges
 
@@ -422,18 +440,24 @@ def jvm_imports(tree):
 def include_imports(tree):
     edges = {}
     for path, lang in tree.lang.items():
-        if lang not in ('c', 'ruby'):
+        if lang not in ('c', 'ruby', 'css'):
             continue
         text, here, found = tree.text(path), parent(path), set()
         if lang == 'ruby':
             specs = [s + '.rb' for s in re.findall(r'''require_relative\s+['"]([^'"]+)['"]''', text)]
+        elif lang == 'css':
+            specs = []
+            for spec in re.findall(r'''@(?:import|use|forward)\s+(?:url\(\s*)?['"]([^'"]+)['"]''', text):
+                folder, _, name = spec.rpartition('/')
+                specs += [spec] + [f"{folder + '/' if folder else ''}{under}{name}{ext}"
+                                   for under in ('', '_') for ext in ('.css', '.scss', '.sass', '.less')]
         else:
             specs = re.findall(r'^\s*#\s*(?:include|import)\s+"([^"]+)"', text, re.M)
         for spec in specs:
             direct = join(here, spec)
             if direct in tree.lang:
                 found.add(direct)
-            else:
+            elif lang != 'css':
                 hits = [p for p in tree.by_name.get(spec.rsplit('/', 1)[-1], ()) if p.endswith(spec) and p in tree.lang]
                 found.add(tree.closest(hits, path))
         found -= {None, path}
@@ -466,19 +490,32 @@ def count_exports(lang, text):
 # ---------------------------------------------------------------- history
 
 def read_history(root, since):
-    """Commits in the window, newest first: [{'subject', 'files': {path: lines changed}}]. None without git."""
-    out = git(root, 'log', f'--since={since}', '--no-merges', '--no-renames', '--relative', '--numstat',
-              '--format=%x01%s')
+    """Commits in the window, newest first: [{'subject', 'files': {path: lines changed}}]. None without git.
+
+    A file's history is filed under the path it has today, so moving a file does not erase its past.
+    """
+    out = git(root, 'log', f'--since={since}', '--no-merges', '-M', '--relative', '--numstat', '--format=%x01%s')
     if out is None:
         return None
-    commits = []
+    commits, today = [], {}  # today: a path a file used to have -> the path it has now
     for block in out.split('\x01')[1:]:
         subject, _, body = block.partition('\n')
         files = {}
         for line in body.splitlines():
             parts = line.split('\t')
-            if len(parts) == 3:
-                files[parts[2]] = sum(int(x) for x in parts[:2] if x.isdigit())
+            if len(parts) != 3:
+                continue
+            old = new = parts[2]
+            braces = re.fullmatch(r'(.*)\{(.*) => (.*)\}(.*)', new)  # git writes a move as 'a/{old => new}/b'
+            if braces:
+                before, was, now, after = braces.groups()
+                old, new = (before + was + after).replace('//', '/'), (before + now + after).replace('//', '/')
+            elif ' => ' in new:
+                old, new = new.split(' => ', 1)
+            current = today.get(new, new)
+            if old != new:
+                today[old] = current
+            files[current] = files.get(current, 0) + sum(int(x) for x in parts[:2] if x.isdigit())
         commits.append({'subject': subject, 'files': files})
     return commits
 
@@ -491,19 +528,37 @@ def component_of(path, depth):
     return '/'.join(folders[:depth]) + '/' if folders else './'
 
 
-def choose_depth(loc_by_file):
-    """Cut the tree at the shallowest depth that gives a handful of comparable components."""
+def split_into_components(loc_by_file, limit=24, too_big=0.3):
+    """Choose the folders to treat as components. Returns a function from a path to its component.
+
+    Starts with the top-level folders and keeps splitting whichever one holds too much of the code,
+    so a monorepo's apps/ becomes one component per app while a small lib/ stays whole.
+    """
     total = sum(loc_by_file.values()) or 1
-    best = (2.0, 1)
-    for depth in range(1, 5):
-        size = collections.Counter()
+    cuts = {path.split('/')[0] + '/' for path in loc_by_file if '/' in path}
+
+    def owner(path):
+        folder = parent(path)
+        while folder:
+            if folder + '/' in cuts:
+                return folder + '/'
+            folder = parent(folder)
+        return './'
+
+    while True:
+        size, inside = collections.Counter(), collections.defaultdict(set)
         for path, loc in loc_by_file.items():
-            size[component_of(path, depth)] += loc
-        largest = max(size.values()) / total
-        if sum(1 for v in size.values() if v / total >= 0.02) >= 4 and largest <= 0.6:
-            return depth
-        best = min(best, (largest, depth))
-    return best[1]
+            name = owner(path)
+            size[name] += loc
+            rest = path[len(name):] if name != './' else ''
+            if '/' in rest:
+                inside[name].add(name + rest.split('/')[0] + '/')
+        for name, loc in size.most_common():
+            if loc / total > too_big and inside[name] and name.count('/') < 4 and len(cuts) + len(inside[name]) <= limit:
+                cuts |= inside[name]
+                break
+        else:
+            return owner
 
 
 def strongly_connected(graph):
@@ -549,7 +604,7 @@ def strongly_connected(graph):
 def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_shared=3):
     """Measure the project at root. Returns (result for JSON, file-level import edges)."""
     tree = Tree(root)
-    notes = {'unresolved': 0, 'inferred': [], 'external': collections.defaultdict(set)}
+    notes = {'unresolved': 0, 'inferred': [], 'external': collections.defaultdict(set), 'type_only': set()}
     source = sorted(p for p in tree.lang if p not in tree.tests)
     loc = {p: sum(1 for line in tree.text(p).splitlines() if line.strip()) for p in tree.lang}
 
@@ -560,8 +615,8 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
     # Structure is about production code: tests may reach anywhere, and nothing should depend on them.
     edges = {a: {b for b in targets if b not in tree.tests} for a, targets in edges.items() if a not in tree.tests}
 
-    depth = depth or choose_depth({p: loc[p] for p in source})
-    comp = lambda path: component_of(path if path in tree.lang else path + '/_', depth)
+    place = (lambda path: component_of(path, depth)) if depth else split_into_components({p: loc[p] for p in source})
+    comp = lambda path: place(path + '/_' if path in tree.dirs else path)  # a folder target counts as a file in it
     importers = collections.defaultdict(set)
     for a, targets in edges.items():
         for b in targets:
@@ -581,7 +636,7 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
         for a, b in pairs:
             fan_in[cb].add(a)
             fan_out[ca].add(b)
-            if b not in tree.lang:
+            if b in tree.dirs:
                 package_level.add(cb)
 
     # History: how often each file changes, how far a change spreads, and what changes together.
@@ -591,10 +646,13 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
     spread, oversized, considered = collections.Counter(), 0, 0
     for commit in commits or []:
         touched = [p for p in commit['files'] if p in tree.lang and p not in tree.tests]
-        if not touched:
+        settings = [p for p in commit['files'] if p in tree.config]
+        if len(touched) > max_commit_files or len(settings) > max_commit_files:
+            oversized += 1  # a bulk move, a reformat or an import: says nothing about coupling
             continue
-        if len(touched) > max_commit_files:  # a rename, a reformat or an import: says nothing about coupling
-            oversized += 1
+        for path in settings:
+            counted[path] += 1
+        if not touched:
             continue
         considered += 1
         is_fix = bool(FIX_SUBJECT.search(commit['subject']))
@@ -607,8 +665,9 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
         for area in areas:
             comp_churn[area] += 1
         spread[min(len(areas), 3)] += 1
-        for pair in combinations(sorted(touched), 2):
-            together[pair] += 1
+        for a, b in combinations(sorted(touched + settings), 2):
+            if a in tree.lang or b in tree.lang:
+                together[(a, b)] += 1
 
     couplings = []
     for (a, b), shared in together.items():
@@ -616,8 +675,10 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
         linked = b in edges.get(a, ()) or a in edges.get(b, ())
         if shared >= min_shared and degree >= 0.3 and not (linked and comp(a) == comp(b)):
             couplings.append({'a': a, 'b': b, 'shared': shared, 'degree': round(degree, 2),
-                              'cross': comp(a) != comp(b), 'hidden': not linked})
-    couplings.sort(key=lambda c: (not (c['hidden'] and c['cross']), not c['cross'], -c['shared'], -c['degree'], c['a']))
+                              'cross': comp(a) != comp(b), 'hidden': not linked,
+                              'config': a in tree.config or b in tree.config})
+    couplings.sort(key=lambda c: (not (c['hidden'] and c['cross']), c['config'], not c['cross'],
+                                  -c['shared'], -c['degree'], c['a']))
 
     components = []
     for name in sorted(members):
@@ -625,10 +686,14 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
         ca, ce = len(fan_in[name]), len(fan_out[name])
         reached = {b for a in fan_in[name] for b in edges[a] if b in tree.lang and comp(b) == name}
         doors = collections.Counter({b: len([a for a in importers[b] if comp(a) != name]) for b in reached})
+        linked = {a for a in files if any(b in tree.lang and comp(b) == name for b in edges.get(a, ()))}
+        linked |= {b for a in files for b in edges.get(a, ()) if b in tree.lang and comp(b) == name}
+        # Exposure only means something when the files work as one unit, not for a folder of independent modules.
+        is_unit = len(files) >= 4 and len(linked) * 2 >= len(files) and name not in package_level
         components.append({
             'name': name, 'files': len(files), 'loc': sum(loc[p] for p in files), 'commits': comp_churn[name],
             'fan_in': ca, 'fan_out': ce, 'instability': round(ce / (ca + ce), 2) if ca + ce else None,
-            'exposure': round(len(reached) / len(files), 2) if ca and name not in package_level else None,
+            'exposure': round(len(reached) / len(files), 2) if ca and is_unit else None,
             'front_doors': [path for path, _ in doors.most_common(3)],
         })
     by_name = {c['name']: c for c in components}
@@ -649,25 +714,29 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
                if c['instability'] is not None and c['instability'] <= 0.3 and c['fan_in'] >= 3
                and c['commits'] >= max(busy, 3)]
 
-    comp_graph = collections.defaultdict(set)
-    for ca, cb in comp_edges:
-        comp_graph[ca].add(cb)
+    comp_graph, real = collections.defaultdict(set), {}
+    for (ca, cb), pairs in comp_edges.items():
+        real[(ca, cb)] = [pair for pair in pairs if pair not in notes['type_only']]
+        if real[(ca, cb)]:
+            comp_graph[ca].add(cb)
     comp_cycles = []
     for group in strongly_connected(comp_graph):
-        inside = sorted(((len(pairs), a, b, list(sorted(pairs)[0])) for (a, b), pairs in comp_edges.items()
-                         if a in group and b in group))
+        inside = sorted(((len(pairs), a, b, list(sorted(pairs)[0])) for (a, b), pairs in real.items()
+                         if pairs and a in group and b in group))
         comp_cycles.append({'components': group,
                             'edges': [{'from': a, 'to': b, 'imports': n, 'example': ex} for n, a, b, ex in inside]})
-    file_cycles = strongly_connected({a: {b for b in t if b in tree.lang} for a, t in edges.items()})
+    file_cycles = strongly_connected({a: {b for b in t if b in tree.lang and (a, b) not in notes['type_only']}
+                                      for a, t in edges.items()})
 
     exports = {p: count_exports(tree.lang[p], tree.text(p)) for p in source}
     wide = sorted(({'file': p, 'exports': n, 'loc': loc[p]} for p, n in exports.items() if n and n >= 12),
                   key=lambda w: (-w['exports'], w['file']))
     thin = []
     for path in source:
-        local = [b for b in edges.get(path, ()) if b in tree.lang]
+        local = [b for b in edges.get(path, ()) if b in tree.lang and tree.lang[b] != 'css']
         stem = os.path.splitext(path.rsplit('/', 1)[-1])[0]
-        if 0 < loc[path] <= 30 and len(local) == 1 and importers[path] and stem not in ENTRY_NAMES:
+        if (0 < loc[path] <= 30 and len(local) == 1 and importers[path] and stem not in ENTRY_NAMES
+                and tree.lang[path] != 'css'):
             thin.append({'file': path, 'loc': loc[path], 'wraps': local[0], 'used_by': len(importers[path])})
     thin.sort(key=lambda t: (-t['used_by'], t['file']))
 
@@ -698,7 +767,8 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
         'project': os.path.basename(os.path.abspath(root)),
         'date': datetime.date.today().isoformat(),
         'since': since, 'depth': depth,
-        'history': None if commits is None else {'commits': considered, 'oversized_skipped': oversized,
+        'history': None if commits is None else {'commits': considered, 'all_commits': len(commits),
+                                                 'oversized_skipped': oversized,
                                                  'shallow': (shallow or '').strip() == 'true'},
         'languages': dict(languages.most_common(8)),
         'tests': {'files': len(tree.tests), 'loc': sum(loc[p] for p in tree.tests)},
@@ -708,7 +778,7 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
             'component_cycles': len(comp_cycles),
             'file_cycles': len(file_cycles),
             'wrong_way_dependencies': len(wrong_way),
-            'hidden_couplings': sum(1 for c in couplings if c['hidden'] and c['cross']),
+            'hidden_couplings': sum(1 for c in couplings if c['hidden'] and c['cross'] and not c['config']),
             'changes_touching_3plus_components_pct': round(100 * spread[3] / considered) if considered else None,
             'avg_exposure_pct': round(100 * sum(c['exposure'] * c['loc'] for c in measured) / weight) if weight else None,
             'largest_file_lines': largest[0]['loc'] if largest else 0,
@@ -797,10 +867,15 @@ def table(rows, header):
 
 def render(result, baseline=None, top=12, broken=None):
     out, board, hist = [], result['scoreboard'], result['history']
-    span = (f"{hist['commits']} source changes since {result['since']}" if hist else 'no git history')
+    span = 'no git history'
+    if hist:
+        span = f"{hist['all_commits']} commits since {result['since']}, {hist['commits']} of them changing source"
+        if hist['oversized_skipped']:
+            span += f" ({hist['oversized_skipped']} bulk commits left out)"
+    cut = f"folders {result['depth']} deep" if result['depth'] else 'big folders split, small ones kept whole'
     out += [f"# Architecture scan: {result['project']}", '',
             f"{result['date']} · {board['source_files']} source files, {board['source_lines']:,} lines · "
-            f"{len(result['components'])} components (folders {result['depth']} deep) · {span} · "
+            f"{len(result['components'])} components ({cut}) · {span} · "
             f"tests left out ({result['tests']['files']} files)", '']
     if hist and hist['shallow']:
         out += ['**The clone is shallow, so the history numbers understate. Run `git fetch --unshallow` and scan again.**', '']
@@ -826,14 +901,15 @@ def render(result, baseline=None, top=12, broken=None):
 
     def section(title, guide, lines):
         if lines:
-            out.extend([f'## {title}', '', guide, ''] + lines + [''])
+            out.extend([f'## {title}', ''] + ([guide, ''] if guide else []) + lines + [''])
 
     if broken is not None:
         section('Rules', 'The rules this project agreed to hold.' if broken else '',
                 [f'- BROKEN {b}' for b in broken] or ['All rules hold.'])
 
-    section('Hotspots', 'Large files that change often. Complexity costs most where the work happens, so read these first. '
-            '"fixes" counts commits whose subject says fix, bug or revert.',
+    section('Hotspots', 'Large files that change often, ranked by commits times lines. Complexity costs most where the '
+            'work happens, so read these first. "fixes" counts commits whose subject says fix, bug or revert. '
+            '"used by" counts the files that import it: 0 is normal for a page, a script or an entry point.',
             table([[h['commits'], h['fixes'], h['loc'], h['used_by'], h['file']] for h in result['hotspots'][:top]],
                   ['commits', 'fixes', 'lines', 'used by', 'file']) if result['hotspots'] else [])
 
@@ -848,9 +924,11 @@ def render(result, baseline=None, top=12, broken=None):
     pairs = result['couplings'][:top]
     section('Files that change together',
             'A "hidden" pair has no import between its files, so nothing in the code shows the link: the same '
-            'knowledge probably lives in both. "cross" means the two sit in different components. '
+            'knowledge probably lives in both. A "config" pair is a source file and a settings or data file '
+            '(JSON, YAML, TOML, SQL), which no import could link. "cross" means the two sit in different components. '
             'Together = commits that changed both; degree = that count over commits that changed either.',
-            table([[c['shared'], c['degree'], 'hidden' if c['hidden'] else 'import', 'cross' if c['cross'] else 'same',
+            table([[c['shared'], c['degree'], 'config' if c.get('config') else 'hidden' if c['hidden'] else 'import',
+                    'cross' if c['cross'] else 'same',
                     f"{c['a']}  +  {c['b']}"] for c in pairs], ['together', 'degree', 'link', 'where', 'pair']) if pairs else [])
 
     lines = []
@@ -861,13 +939,16 @@ def render(result, baseline=None, top=12, broken=None):
     section('Dependency cycles between components',
             'Components in a cycle cannot be understood, tested or changed alone. The edges are listed lightest '
             'first: the first one is usually the cheapest to cut, by inverting it or by moving the shared piece.', lines)
-    section('Import cycles between files', 'Cycles inside a component are milder, but each is a pair of files that must be read together.',
+    section('Import cycles between files', 'Cycles inside a component are milder, but each is a set of files that must '
+            'be read together. Imports of types alone are not counted, here or above: they vanish when the code is built.',
             [f"- {'  <->  '.join(group)}" for group in result['file_cycles'][:top]])
 
     show = lambda v: '-' if v is None else v
     section('Components',
             'I (instability) = fan-out / (fan-in + fan-out): 0 means much depends on it and it depends on nothing, '
-            '1 means the reverse. Exposure = share of its files that outsiders import: low means a narrow front door.',
+            '1 means the reverse. Exposure = share of its files that outsiders import: low means a narrow front door. '
+            'It is shown only where the files work as one unit (four or more, most of them linked by imports); '
+            'a folder of independent modules has no front door to measure.',
             table([[c['files'], c['loc'], c['commits'], c['fan_in'], c['fan_out'], show(c['instability']),
                     show(None if c['exposure'] is None else f"{round(100 * c['exposure'])}%"), c['name']]
                    for c in sorted(result['components'], key=lambda c: -c['loc'])[:max(top, 20)]],
@@ -907,15 +988,19 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('path', nargs='?', default='.', help='Project folder, or a subfolder to review on its own.')
     parser.add_argument('--since', default='12 months ago', help='How far back to read history (default: 12 months ago).')
-    parser.add_argument('--depth', type=int, help='Folder depth that defines a component (default: chosen from the tree).')
+    parser.add_argument('--depth', type=int,
+                        help='Cut components at this folder depth (default: split big folders, keep small ones whole).')
     parser.add_argument('--top', type=int, default=12, help='Rows per list (default: 12).')
     parser.add_argument('--json', dest='json_out', help='Also save the result here, for the next run to compare with.')
     parser.add_argument('--baseline', help="A previous run's JSON: adds last-time numbers to the scoreboard.")
     parser.add_argument('--rules', help='A rules file to check (see check_rules).')
-    parser.add_argument('--check', action='store_true', help='Exit 1 when a rule is broken. Use in tests or a pre-push hook.')
+    parser.add_argument('--check', action='store_true',
+                        help='With --rules: print only the broken rules and exit 1 if there are any. For a test command or a hook.')
     args = parser.parse_args(argv)
     if not os.path.isdir(args.path):
         parser.error(f'{args.path} is not a folder')
+    if args.check and not args.rules:
+        parser.error('--check needs --rules')
 
     result, edges = scan(args.path, since=args.since, depth=args.depth)
     broken = None
@@ -932,8 +1017,11 @@ def main(argv=None):
         with open(args.json_out, 'w', encoding='utf-8') as handle:
             json.dump(result, handle, indent=1)
             handle.write('\n')
+    if args.check:  # a test command or a hook wants the answer, not the report
+        sys.stdout.write(''.join(f'BROKEN {b}\n' for b in broken) or 'All architecture rules hold.\n')
+        return 1 if broken else 0
     sys.stdout.write(render(result, baseline, args.top, broken))
-    return 1 if args.check and broken else 0
+    return 0
 
 
 if __name__ == '__main__':

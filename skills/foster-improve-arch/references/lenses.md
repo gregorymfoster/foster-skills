@@ -8,7 +8,7 @@ Rate each lens **Strong**, **Sound**, **Slipping** or **Weak**, with one line of
 
 **Books.** Gather what changes for the same reason and at the same time; separate what changes for different reasons (CA 7 and 13: single responsibility by actor, common closure). The first symptom of complexity is change amplification (PoSD 2). Structure that mirrors the order things run in (read, then process, then write) spreads one piece of knowledge across the steps (PoSD 5, temporal decomposition).
 
-**Look at.** "How far a change spreads", cross-component pairs in "Files that change together", the commits you replayed. Folders named for technical roles (controllers, models, services, hooks, utils) against folders named for what the product does.
+**Look at.** "How far a change spreads", the cross-component and "config" pairs in "Files that change together", the commits you replayed. Folders named for technical roles (controllers, models, services, hooks, utils) against folders named for what the product does.
 
 **Smells.** One feature means edits in five folders. Two files that always change together live far apart. One module edited by different people for unrelated reasons. Pipeline stages that each re-parse the same format.
 

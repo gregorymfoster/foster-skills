@@ -22,6 +22,7 @@ Greg skims. Lead with the answer, keep to the word limits, and explain each poin
 **Do first.** The single most valuable move, in one line.
 **Since last time.** What moved on the scoreboard, which proposals landed, any rule now broken.
 (First run: "First review. This sets the baseline.")
+**Assumed.** What you took to be coming next, and which part or copy you reviewed, when nobody said. Two lines at most.
 
 ## Scorecard
 
@@ -34,7 +35,7 @@ Greg skims. Lead with the answer, keep to the word limits, and explain each poin
 
 ### 1. <Title that starts with a verb> · S · low risk
 
-**Hurts today.** What a developer runs into, with the evidence: paths, numbers, a real commit. 40 words at most.
+**Hurts today.** What a developer runs into, with the evidence: paths, numbers, a real commit. 50 words at most.
 **Proposal.** The new shape, 40 words at most, then a sketch of 12 lines or fewer: a before and after tree, or the new interface.
 **Buys.** The named changes that get cheaper. 25 words.
 **Instead of.** The other design you weighed and why it lost. 25 words.
@@ -111,9 +112,9 @@ Create it on the first run and update it every run. It is how the bar holds: the
 
 ## Scoreboard
 
-| Date | Cycles | Wrong-way deps | Hidden couplings | Changes touching 3+ | Exposure | Largest file |
+| Date | Cycles (components / files) | Wrong-way deps | Hidden couplings | Changes touching 3+ | Exposure | Largest file |
 |---|---|---|---|---|---|---|
-| 2026-12-04 | 1 | 2 | 4 | 31% | 62% | 906 |
+| 2026-12-04 | 1 / 3 | 2 | 4 | 31% | 62% | 906 |
 ```
 
 Status is one of: **proposed**, **accepted**, **done** (with the commit), **declined** (with Greg's reason, in his words), **dropped** (no longer applies, and why). Never delete a row. Don't raise a declined idea again unless the evidence changed, and then say what changed.
@@ -134,4 +135,4 @@ no-cycles
 - `A !-> B`: no file matching `A` may import a file matching `B`. `**` crosses folders, `*` stays inside one, and a trailing `/` means everything below.
 - `no-cycles`: no dependency cycles between components. `no-file-cycles`: none between files.
 
-Check them with `python3 <skill-directory>/scripts/arch_scan.py <project> --rules docs/arch/rules.txt --check`, which exits 1 when a rule is broken. Where the language can enforce a rule itself (private or internal visibility, separate packages or targets, a lint rule such as `no-restricted-imports`), prefer that: the compiler never forgets (CA 34). Rules the scanner can't check (naming, "errors are handled in one place") stay in the ledger marked "review" and get checked by reading.
+Check them with `python3 <skill-directory>/scripts/arch_scan.py <project> --rules docs/arch/rules.txt --check`, which prints only the broken rules and exits 1 when there are any. Where the language can enforce a rule itself (private or internal visibility, separate packages or targets, a lint rule such as `no-restricted-imports`), prefer that: the compiler never forgets (CA 34). Rules the scanner can't check (naming, "errors are handled in one place") stay in the ledger marked "review" and get checked by reading.
