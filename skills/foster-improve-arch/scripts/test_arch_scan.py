@@ -142,6 +142,52 @@ class ImportTests(unittest.TestCase):
             'app/src/com/acme/Main.kt': ['app/src/com/acme/data/Repo.kt'],
         })
 
+    def test_csharp_php_dart_and_ruby(self):
+        project = Project(self).write({
+            # C#: 'using' names a namespace, so edges come from the type names a file mentions.
+            'Shop/Orders/OrderService.cs': 'using Shop.Data;\nusing Microsoft.EntityFrameworkCore;\nusing System.Linq;\n'
+                                           'namespace Shop.Orders;\npublic class OrderService {\n    OrderStore store;\n}\n',
+            'Shop/Data/OrderStore.cs': 'using Microsoft.EntityFrameworkCore;\nnamespace Shop.Data {\n'
+                                       '    public sealed class OrderStore { } // OrderService is only in a comment\n}\n',
+            'Shop/Data/Part.One.cs': 'namespace Shop.Data;\npublic partial class Split { OrderStore s; }\n',
+            'Shop/Data/Part.Two.cs': 'namespace Shop.Data;\npublic partial class Split { }\n',
+            'Shop/Orders/UsesSplit.cs': 'namespace Shop.Orders;\nclass UsesSplit { Split x; }\n',   # declared twice: no edge
+            # PHP: PSR-4, where the tail of the namespace is the tail of the path.
+            'site/app/Http/CartController.php': '<?php\nnamespace App\\Http;\nuse App\\Models\\{Cart, Item as Line};\n'
+                                                'use Illuminate\\Http\\Request;\nuse function App\\helpers\\money;\n'
+                                                "require_once __DIR__ . '/../helpers.php';\n",
+            'site/app/Models/Cart.php': '<?php\nnamespace App\\Models;\nuse Illuminate\\Http\\Request;\nclass Cart {}\n',
+            'site/app/Models/Item.php': '<?php\nnamespace App\\Models;\nclass Item {}\n',
+            'site/app/helpers.php': '<?php\nfunction money() {}\n',
+            # Dart: package imports resolve through pubspec.yaml.
+            'mobile/pubspec.yaml': 'name: mobile\n',
+            'mobile/lib/main.dart': "import 'package:mobile/src/feed.dart';\nimport 'package:flutter/material.dart';\n"
+                                    "import 'dart:async';\npart 'main.g.dart';\n",
+            'mobile/lib/src/feed.dart': "import '../store.dart';\nimport 'package:flutter/material.dart';\n",
+            'mobile/lib/store.dart': '',
+            'mobile/lib/main.g.dart': "part of 'main.dart';\n",
+            # Ruby: Rails loads constants by name, so there is nothing to require.
+            'rails/app/controllers/carts_controller.rb': 'class CartsController < ApplicationController\n  def show\n'
+                                                         '    Basket.find(1)  # Ledger is only in a comment\n  end\nend\n',
+            'rails/app/controllers/application_controller.rb': 'module Admin\nend\nclass ApplicationController\nend\n',
+            'rails/app/models/basket.rb': "require_relative 'ledger'\nmodule Admin\nend\nclass Basket\nend\n",
+            'rails/app/models/ledger.rb': 'class Ledger\nend\n',
+        })
+        result, edges = project.scan()
+        self.assertEqual({a: sorted(b) for a, b in edges.items() if b}, {
+            'Shop/Orders/OrderService.cs': ['Shop/Data/OrderStore.cs'],
+            'Shop/Data/Part.One.cs': ['Shop/Data/OrderStore.cs'],
+            'site/app/Http/CartController.php': ['site/app/Models/Cart.php', 'site/app/Models/Item.php', 'site/app/helpers.php'],
+            'mobile/lib/main.dart': ['mobile/lib/src/feed.dart'],
+            'mobile/lib/src/feed.dart': ['mobile/lib/store.dart'],
+            'rails/app/controllers/carts_controller.rb': ['rails/app/controllers/application_controller.rb',
+                                                          'rails/app/models/basket.rb'],
+            'rails/app/models/basket.rb': ['rails/app/models/ledger.rb'],
+        })
+        self.assertEqual({e['package'] for e in result['externals']}, {'Microsoft.EntityFrameworkCore', 'Illuminate', 'flutter'})
+        self.assertEqual(sum('inferred from type names' in c for c in result['caveats']), 2)   # C# and Ruby
+        self.assertFalse(any('No import parser' in c for c in result['caveats']))
+
     def test_tests_vendored_and_generated_files_stay_out_of_the_graph(self):
         project = Project(self).write({
             'core/a.py': 'import b\n',
@@ -321,6 +367,26 @@ class HistoryTests(unittest.TestCase):
         result, _ = project.scan()
         self.assertIsNone(result['history'])
         self.assertIn('no git history', scanner.render(result))
+
+    def test_problems_are_explained_not_thrown(self):
+        project = Project(self).write({'notes.txt': 'not code\n', 'old.json': 'not json'})
+        self.assertIn('No source files found here', scanner.render(project.scan()[0]))
+
+        def fails(*args):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                scanner.main([project.root, *args])
+            return stop.exception.code, err.getvalue()
+
+        self.assertEqual(fails('--check')[0], 2)
+        code, message = fails('--rules', str(Path(project.root, 'missing.txt')))
+        self.assertEqual(code, 2)
+        self.assertIn('cannot read the rules file', message)
+        self.assertIn('is not JSON', fails('--baseline', str(Path(project.root, 'old.json')))[1])
+        saved = Path(project.root, 'docs', 'arch', 'today', 'scan.json')   # the folder is made when it is missing
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(scanner.main([project.root, '--json', str(saved)]), 0)
+        self.assertEqual(json.loads(saved.read_text())['scoreboard']['source_files'], 0)
 
 
 if __name__ == '__main__':

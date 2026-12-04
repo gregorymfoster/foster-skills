@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-VERSION = '2.12.0'
+VERSION = '2.13.0'
 KINDS = ('status', 'visual', 'usage', 'decision', 'question', 'mock', 'research')
 INFO_KINDS = ('status', 'visual', 'usage')
 # Slides that ask the director for something. Each one counts as weighing in, so it breaks a run of information slides.

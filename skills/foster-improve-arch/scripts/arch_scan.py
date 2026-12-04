@@ -10,7 +10,11 @@ save the result as JSON so the next run can show what moved.
 
 Every number here is a place to go and read code, not a verdict. Import parsing
 is by regular expression, so it is approximate; the output says where it is weak.
-Standard library only.
+
+Needs Python 3.8 or later and nothing else: standard library only, no network.
+Uses git for the history sections when the folder is in a repository, and still
+reports on structure when it is not. Reads the project and writes only the
+--json file you name.
 """
 import argparse
 import collections
@@ -22,6 +26,10 @@ import subprocess
 import sys
 from itertools import combinations
 
+if sys.version_info < (3, 8):
+    sys.exit('arch_scan.py needs Python 3.8 or later; this is Python %d.%d. '
+             'Without a newer Python, gather the same evidence by hand as SKILL.md describes.' % sys.version_info[:2])
+
 LANG_BY_EXT = {
     '.py': 'python',
     '.js': 'js', '.jsx': 'js', '.mjs': 'js', '.cjs': 'js', '.ts': 'js', '.tsx': 'js', '.mts': 'js', '.cts': 'js',
@@ -29,29 +37,45 @@ LANG_BY_EXT = {
     '.go': 'go', '.rs': 'rust', '.swift': 'swift',
     '.java': 'jvm', '.kt': 'jvm', '.kts': 'jvm', '.scala': 'jvm',
     '.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.cxx': 'c', '.hpp': 'c', '.hh': 'c', '.m': 'c', '.mm': 'c',
-    '.rb': 'ruby',
+    '.rb': 'ruby', '.cs': 'csharp', '.php': 'php', '.dart': 'dart',
     '.css': 'css', '.scss': 'css', '.sass': 'css', '.less': 'css',
     # Counted for size and history, but their imports are not parsed.
-    '.php': 'other', '.cs': 'other', '.dart': 'other', '.ex': 'other', '.exs': 'other', '.lua': 'other',
-    '.sh': 'other', '.zig': 'other', '.hs': 'other', '.clj': 'other', '.ml': 'other', '.r': 'other', '.jl': 'other',
+    '.ex': 'other', '.exs': 'other', '.lua': 'other', '.sh': 'other', '.zig': 'other', '.hs': 'other',
+    '.clj': 'other', '.ml': 'other', '.r': 'other', '.jl': 'other', '.erl': 'other', '.fs': 'other',
+    '.pl': 'other', '.vb': 'other', '.groovy': 'other', '.nim': 'other', '.cr': 'other',
 }
 JS_EXTS = ('.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.astro')
 VENDORED = {'node_modules', 'vendor', 'third_party', 'Pods', 'Carthage', 'bower_components', 'site-packages', '.venv', 'venv'}
 BUILD_DIRS = {'.git', 'dist', 'build', 'out', 'target', '.next', '.nuxt', '.svelte-kit', '.turbo', '__pycache__',
-              'DerivedData', '.build', 'coverage', '.gradle', '.idea', '.terraform', '.tox', '.mypy_cache'}
+              'DerivedData', '.build', 'coverage', '.gradle', '.idea', '.terraform', '.tox', '.mypy_cache', 'obj'}
 # Not code, but they hold decisions the code shares, so they count when looking at what changes together.
 CONFIG = re.compile(r'\.(json|jsonc|toml|ya?ml|sql|graphql|proto)$|(^|/)(Dockerfile|Makefile|justfile)$')
 LOCKS = re.compile(r'(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml)$|\.lock$|\.tsbuildinfo$')
-GENERATED = re.compile(r'\.min\.js$|\.generated\.|\.gen\.|_pb2(_grpc)?\.py$|\.pb\.go$|\.d\.ts$|(^|/)generated/')
+GENERATED = re.compile(r'\.min\.js$|\.generated\.|\.gen\.|_pb2(_grpc)?\.py$|\.pb\.go$|\.d\.ts$|(^|/)generated/'
+                       r'|\.(g|freezed)\.dart$|\.(g|designer)\.cs$', re.I)
 TESTS = re.compile(
     r'(^|/)(tests?|Tests?|__tests__|specs?|e2e|cypress|playwright|fixtures|testdata|__mocks__|mocks|UITests)/'
     r'|(^|/)(test_[^/]+\.py|conftest\.py)$'
     r'|[._-](test|spec|tests|stories)\.[^/.]+$'
-    r'|_test\.(go|py|rs|rb|exs|c|cc|cpp)$'
-    r'|[a-z0-9]Tests?\.(swift|java|kt|cs)$')
+    r'|_test\.(go|py|rs|rb|exs|c|cc|cpp|dart)$'
+    r'|[a-z0-9]Tests?\.(swift|java|kt|cs|php)$')
 ENTRY_NAMES = {'index', '__init__', 'mod', 'lib', 'main'}  # files whose job is to be a front door
 FIX_SUBJECT = re.compile(r'\b(fix(es|ed)?|bug|hotfix|regression|revert)\b', re.I)
-MAX_FILE_BYTES = 1_000_000
+
+# Thresholds. Each is a judgment about when a signal deserves a reader's attention, so each says why.
+MAX_FILE_BYTES = 1_000_000  # a larger file is data or a bundle, not code someone reads
+BULK_COMMIT_FILES = 30      # a commit touching more files than this is a move, a reformat or an import, not one change
+MIN_TOGETHER = 3            # two files changing together twice can be chance; three times starts to be a pattern
+MIN_DEGREE = 0.3            # ...and only if they share at least 30% of the commits that touched either one
+MIN_HOTSPOT_COMMITS = 2     # one commit is a file being created, not a file being worked on
+WIDE_EXPORTS = 12           # about a dozen names is where an interface stops fitting in a reader's head
+THIN_LINES = 30             # a file this short that leans on one other file may only be passing calls along
+UNIT_FILES = 4              # 'share of files imported from outside' means little for fewer files than this
+SPLIT_SHARE = 0.3           # a folder holding more than 30% of the code is too coarse to be one component
+MAX_COMPONENTS = 24         # more rows than this and nobody reads the component table
+MAX_SPLIT_DEPTH = 4         # folders nested deeper than this are implementation detail, not architecture
+STABILITY_GAP = 0.1         # smaller differences in instability are noise
+THIN_HISTORY = 20           # with fewer commits than this, the history sections are hints only
 NODE_BUILTINS = set('assert async_hooks buffer child_process cluster crypto dns events fs http http2 https module net os '
                     'path perf_hooks process querystring readline stream string_decoder timers tls url util vm '
                     'worker_threads zlib'.split())
@@ -82,7 +106,7 @@ def git(root, *args):
     """Run git in root and return its output, or None when git or the repository is not there."""
     try:
         done = subprocess.run(['git', '-C', root, '-c', 'core.quotePath=false', *args],
-                              capture_output=True, text=True, errors='replace')
+                              capture_output=True, encoding='utf-8', errors='replace')
     except OSError:
         return None
     return done.stdout if done.returncode == 0 else None
@@ -404,30 +428,47 @@ def rust_imports(tree):
     return edges
 
 
-def swift_imports(tree, notes):
-    """Swift files in one module see each other without imports, so infer edges from type names."""
-    files = [p for p, lang in tree.lang.items() if lang == 'swift']
-    declared = collections.defaultdict(set)
-    decl = re.compile(r'^(?:(?:public|open|internal|final|indirect|nonisolated|@\w+(?:\([^)]*\))?)\s+)*'
-                      r'(?:class|struct|enum|protocol|actor|typealias)\s+([A-Z]\w{2,})', re.M)
-    words = {}
-    for path in files:
-        text = re.sub(r'//[^\n]*', '', tree.text(path))
-        words[path] = set(re.findall(r'\b[A-Z]\w{2,}\b', text))
-        for name in re.findall(r'^\s*(?:@\w+\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)', text, re.M):
-            if name not in ('Foundation', 'Swift'):
-                notes['external'][name].add(path)
-        if path not in tree.tests:
-            for name in decl.findall(text):
-                declared[name].add(path)
-    home = {name: next(iter(paths)) for name, paths in declared.items() if len(paths) == 1}
+# Languages whose files see each other without naming a file. For these, edges are inferred from the type
+# names each file declares: language -> (what a declaration looks like, what starts a comment, its name).
+INFERRED = {
+    'swift': (re.compile(r'^(?:(?:public|open|internal|final|indirect|nonisolated|@\w+(?:\([^)]*\))?)\s+)*'
+                         r'(?:class|struct|enum|protocol|actor|typealias)\s+([A-Z]\w{2,})', re.M), '//', 'Swift'),
+    'csharp': (re.compile(r'^\s*(?:(?:public|internal|private|protected|static|sealed|abstract|partial|readonly|unsafe|file)\s+)*'
+                          r'(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+([A-Z]\w{2,})', re.M), '//', 'C#'),
+    'ruby': (re.compile(r'^\s*(?:class|module)\s+(?:[A-Z]\w*::)*([A-Z]\w{2,})', re.M), '#', 'Ruby'),
+}
+
+
+def inferred_imports(tree, notes):
+    """A file depends on the one file that declares a type name it mentions. Names declared in several
+    files (a reopened module, a partial class) point nowhere in particular, so they are left out."""
     edges = {}
-    for path in files:
-        found = {home[name] for name in words[path] & home.keys()}
-        found.discard(path)
-        edges[path] = found
-    if files:
-        notes['inferred'].append('Swift edges are inferred from type names (files in a module do not import each other), so treat them as approximate.')
+    for lang, (declaration, comment, label) in INFERRED.items():
+        files = [p for p, found in tree.lang.items() if found == lang]
+        texts = {p: re.sub(re.escape(comment) + r'[^\n]*', '', tree.text(p)) for p in files}
+        declared = collections.defaultdict(set)
+        for path in files:
+            if path not in tree.tests:
+                for name in declaration.findall(texts[path]):
+                    declared[name].add(path)
+        home = {name: next(iter(paths)) for name, paths in declared.items() if len(paths) == 1}
+        own = {n.split('.')[0] for p in files for n in re.findall(r'\bnamespace\s+([\w.]+)', texts[p])}
+        for path in files:
+            edges[path] = {home[name] for name in set(re.findall(r'\b[A-Z]\w{2,}\b', texts[path])) & home.keys()} - {path}
+            outside = []
+            if lang == 'swift':
+                outside = [n for n in re.findall(r'^\s*(?:@\w+\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|'
+                                                 r'typealias)\s+)?(\w+)', texts[path], re.M) if n not in ('Foundation', 'Swift')]
+            elif lang == 'csharp':  # 'using Vendor.Product.Part;' names a namespace: report the vendor, or Microsoft's product
+                for dotted in re.findall(r'^\s*(?:global\s+)?using\s+(?:static\s+)?([\w.]+)\s*;', texts[path], re.M):
+                    parts = dotted.split('.')
+                    if parts[0] != 'System' and parts[0] not in own:
+                        outside.append('.'.join(parts[:2]) if parts[0] == 'Microsoft' else parts[0])
+            for name in outside:
+                notes['external'][name].add(path)
+        if files:
+            notes['inferred'].append(f'{label} edges are inferred from type names (files there do not import each '
+                                     'other by path), so treat them as approximate.')
     return edges
 
 
@@ -482,6 +523,68 @@ def include_imports(tree):
     return edges
 
 
+def php_imports(tree, notes):
+    """'use App\\Models\\User;' names a class; under PSR-4 its file path ends with the namespace's tail."""
+    files = [p for p, lang in tree.lang.items() if lang == 'php']
+    stems, own = collections.defaultdict(list), set()  # own: the first word of every namespace the project declares
+    for path in files:
+        stems[path.rsplit('/', 1)[-1][:-4]].append(path)
+        own |= {ns.split('\\')[0] for ns in re.findall(r'^\s*namespace\s+([\w\\]+)', tree.text(path), re.M)}
+    edges = {}
+    for path in files:
+        text, here, found = tree.text(path), parent(path), set()
+        for body in re.findall(r'^\s*use\s+([^;(]+);', text, re.M):
+            if re.match(r'(function|const)\s', body):
+                continue
+            head, brace, group = body.partition('{')
+            for item in (group.rstrip('} \n').split(',') if brace else body.split(',')):
+                parts = [x.strip() for x in (head + item).split(' as ')[0].split('\\') if x.strip()]
+                if not parts or not all(re.fullmatch(r'\w+', x) for x in parts):
+                    continue
+                if parts[0] not in own:
+                    if len(parts) > 1:
+                        notes['external'][parts[0]].add(path)
+                    continue
+                for n in range(len(parts), 0, -1):  # the longest tail of the namespace that is also the tail of a path
+                    tail = '/'.join(parts[-n:])
+                    hits = [p for p in stems.get(parts[-1], ()) if p[:-4] == tail or p[:-4].endswith('/' + tail)]
+                    if hits and (n > 1 or len(hits) == 1):
+                        found.add(tree.closest(hits, path))
+                        break
+        for spec in re.findall(r"""\b(?:require|include)(?:_once)?\s*\(?\s*(?:__DIR__\s*\.\s*)?['"]/?([^'"]+\.php)['"]""", text):
+            direct = join(here, spec)
+            hits = [direct] if direct in tree.lang else [p for p in tree.by_name.get(spec.rsplit('/', 1)[-1], ())
+                                                         if p.endswith(spec) and p in tree.lang]
+            found.add(tree.closest(hits, path))
+        found -= {None, path}
+        edges[path] = found
+    return edges
+
+
+def dart_imports(tree, notes):
+    packages = {}  # package name -> its lib folder
+    for manifest in tree.by_name.get('pubspec.yaml', []):
+        m = re.search(r'^name:\s*(\w+)', tree.text(manifest), re.M)
+        if m:
+            packages[m.group(1)] = join(parent(manifest), 'lib')
+    edges = {}
+    for path, lang in tree.lang.items():
+        if lang != 'dart':
+            continue
+        found = set()
+        for spec in re.findall(r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""", tree.text(path), re.M):
+            if spec.startswith('package:'):
+                name, _, rest = spec[len('package:'):].partition('/')
+                if name in packages:
+                    found.add(join(packages[name], rest))
+                else:
+                    notes['external'][name].add(path)
+            elif not spec.startswith('dart:'):
+                found.add(join(parent(path), spec))
+        edges[path] = {target for target in found if target in tree.lang and target != path}
+    return edges
+
+
 def count_exports(lang, text):
     """How many names a file offers to the rest of the code: the width of its interface."""
     if lang == 'js':
@@ -501,6 +604,14 @@ def count_exports(lang, text):
                               r'(?:fn|struct|enum|trait|type|const|static|mod|union)\b', text, re.M))
     if lang == 'go':
         return len(re.findall(r'^(?:func\s+(?:\([^)]*\)\s*)?|type\s+|var\s+|const\s+)[A-Z]\w*', text, re.M))
+    if lang == 'csharp':
+        return len(re.findall(r'^\s*public\s', text, re.M))
+    if lang == 'php':
+        return len(re.findall(r'^\s*(?:(?:abstract|final|static)\s+)*public\s+(?:static\s+)?function\s+\w+|^function\s+\w+',
+                              text, re.M))
+    if lang == 'dart':
+        return len(re.findall(r'^(?:(?:abstract|final|sealed|base|interface)\s+)*(?:class|mixin|enum|extension|typedef)\s+(?!_)\w+'
+                              r'|^[\w<>?, ]+\s+(?!_)\w+\(', text, re.M))
     return None
 
 
@@ -545,7 +656,7 @@ def component_of(path, depth):
     return '/'.join(folders[:depth]) + '/' if folders else './'
 
 
-def split_into_components(loc_by_file, limit=24, too_big=0.3):
+def split_into_components(loc_by_file, limit=MAX_COMPONENTS, too_big=SPLIT_SHARE):
     """Choose the folders to treat as components. Returns a function from a path to its component.
 
     Starts with the top-level folders and keeps splitting whichever one holds too much of the code,
@@ -571,7 +682,8 @@ def split_into_components(loc_by_file, limit=24, too_big=0.3):
             if '/' in rest:
                 inside[name].add(name + rest.split('/')[0] + '/')
         for name, loc in size.most_common():
-            if loc / total > too_big and inside[name] and name.count('/') < 4 and len(cuts) + len(inside[name]) <= limit:
+            if (loc / total > too_big and inside[name] and name.count('/') < MAX_SPLIT_DEPTH
+                    and len(cuts) + len(inside[name]) <= limit):
                 cuts |= inside[name]
                 break
         else:
@@ -618,7 +730,7 @@ def strongly_connected(graph):
     return sorted(groups, key=lambda g: (-len(g), g))
 
 
-def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_shared=3):
+def scan(root, since='12 months ago', depth=None, max_commit_files=BULK_COMMIT_FILES, min_shared=MIN_TOGETHER):
     """Measure the project at root. Returns (result for JSON, file-level import edges)."""
     tree = Tree(root)
     notes = {'unresolved': 0, 'inferred': [], 'external': collections.defaultdict(set), 'type_only': set()}
@@ -626,9 +738,11 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
     loc = {p: sum(1 for line in tree.text(p).splitlines() if line.strip()) for p in tree.lang}
 
     edges = {}
-    for found in (python_imports(tree, notes), js_imports(tree, notes), go_imports(tree, notes), rust_imports(tree),
-                  swift_imports(tree, notes), jvm_imports(tree), include_imports(tree)):
-        edges.update(found)
+    for resolver in (python_imports(tree, notes), js_imports(tree, notes), go_imports(tree, notes), rust_imports(tree),
+                     inferred_imports(tree, notes), jvm_imports(tree), include_imports(tree), php_imports(tree, notes),
+                     dart_imports(tree, notes)):
+        for importer, targets in resolver.items():
+            edges.setdefault(importer, set()).update(targets)
     # Structure is about production code: tests may reach anywhere, and nothing should depend on them.
     edges = {a: {b for b in targets if b not in tree.tests} for a, targets in edges.items() if a not in tree.tests}
 
@@ -690,7 +804,7 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
     for (a, b), shared in together.items():
         degree = shared / (counted[a] + counted[b] - shared)
         linked = b in edges.get(a, ()) or a in edges.get(b, ())
-        if shared >= min_shared and degree >= 0.3 and not (linked and comp(a) == comp(b)):
+        if shared >= min_shared and degree >= MIN_DEGREE and not (linked and comp(a) == comp(b)):
             couplings.append({'a': a, 'b': b, 'shared': shared, 'degree': round(degree, 2),
                               'cross': comp(a) != comp(b), 'hidden': not linked,
                               'config': a in tree.config or b in tree.config})
@@ -706,7 +820,7 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
         linked = {a for a in files if any(b in tree.lang and comp(b) == name for b in edges.get(a, ()))}
         linked |= {b for a in files for b in edges.get(a, ()) if b in tree.lang and comp(b) == name}
         # Exposure only means something when the files work as one unit, not for a folder of independent modules.
-        is_unit = len(files) >= 4 and len(linked) * 2 >= len(files) and name not in package_level
+        is_unit = len(files) >= UNIT_FILES and len(linked) * 2 >= len(files) and name not in package_level
         components.append({
             'name': name, 'files': len(files), 'loc': sum(loc[p] for p in files), 'commits': comp_churn[name],
             'fan_in': ca, 'fan_out': ce, 'instability': round(ce / (ca + ce), 2) if ca + ce else None,
@@ -719,12 +833,13 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
     wrong_way = []
     for (ca, cb), pairs in comp_edges.items():
         ia, ib = by_name.get(ca, {}).get('instability'), by_name.get(cb, {}).get('instability')
-        if ia is not None and ib is not None and ib - ia >= 0.1 and by_name[ca]['fan_in']:
+        if ia is not None and ib is not None and ib - ia >= STABILITY_GAP and by_name[ca]['fan_in']:
             wrong_way.append({'from': ca, 'to': cb, 'from_instability': ia, 'to_instability': ib,
                               'to_commits': comp_churn[cb], 'imports': len(pairs),
                               'example': list(sorted(pairs)[0])})
     wrong_way.sort(key=lambda w: (-(w['to_instability'] - w['from_instability']) * (1 + w['to_commits']), w['from']))
 
+    # Stable (I of 0.3 or less), relied on by three or more files, and among the busiest third of components.
     busiest = sorted((c['commits'] for c in components), reverse=True)
     busy = busiest[max(0, len(busiest) // 3 - 1)] if busiest else 0
     painful = [c['name'] for c in components
@@ -746,20 +861,20 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
                                       for a, t in edges.items()})
 
     exports = {p: count_exports(tree.lang[p], tree.text(p)) for p in source}
-    wide = sorted(({'file': p, 'exports': n, 'loc': loc[p]} for p, n in exports.items() if n and n >= 12),
+    wide = sorted(({'file': p, 'exports': n, 'loc': loc[p]} for p, n in exports.items() if n and n >= WIDE_EXPORTS),
                   key=lambda w: (-w['exports'], w['file']))
     thin = []
     for path in source:
         local = [b for b in edges.get(path, ()) if b in tree.lang and tree.lang[b] != 'css']
         stem = os.path.splitext(path.rsplit('/', 1)[-1])[0]
-        if (0 < loc[path] <= 30 and len(local) == 1 and importers[path] and stem not in ENTRY_NAMES
+        if (0 < loc[path] <= THIN_LINES and len(local) == 1 and importers[path] and stem not in ENTRY_NAMES
                 and tree.lang[path] != 'css'):
             thin.append({'file': path, 'loc': loc[path], 'wraps': local[0], 'used_by': len(importers[path])})
     thin.sort(key=lambda t: (-t['used_by'], t['file']))
 
     hotspots = sorted(({'file': p, 'commits': churn[p], 'fixes': fixes[p], 'loc': loc[p],
                         'lines_changed': lines_changed[p], 'used_by': len(importers[p])}
-                       for p in source if churn[p] >= 2),
+                       for p in source if churn[p] >= MIN_HOTSPOT_COMMITS),
                       key=lambda h: (-h['commits'] * h['loc'], h['file']))
     largest = sorted(({'file': p, 'loc': loc[p], 'commits': churn[p]} for p in source),
                      key=lambda f: (-f['loc'], f['file']))
@@ -768,7 +883,7 @@ def scan(root, since='12 months ago', depth=None, max_commit_files=30, min_share
     for package, users in notes['external'].items():
         users = {p for p in users if p not in tree.tests}
         areas = collections.Counter(comp(p) for p in users)
-        if len(users) >= 2:
+        if len(users) >= 2:  # a package one file uses has no reach to speak of
             externals.append({'package': package, 'files': len(users), 'components': len(areas),
                               'mostly_in': [name for name, _ in areas.most_common(3)]})
     externals.sort(key=lambda e: (-e['components'], -e['files'], e['package']))
@@ -894,10 +1009,13 @@ def render(result, baseline=None, top=12, broken=None):
             f"{result['date']} · {board['source_files']} source files, {board['source_lines']:,} lines · "
             f"{len(result['components'])} components ({cut}) · {span} · "
             f"tests left out ({result['tests']['files']} files)", '']
+    if not board['source_files']:
+        out += ['**No source files found here.** Check the path. If the project is in a language this scanner does not '
+                'know, gather the evidence by hand from the git history instead.', '']
     if hist and hist['shallow']:
         out += ['**The clone is shallow, so the history numbers understate. Run `git fetch --unshallow` and scan again.**', '']
-    if hist and hist['commits'] < 20:
-        out += ['Fewer than 20 commits in the window: read the history sections as hints only.', '']
+    if hist and hist['commits'] < THIN_HISTORY:
+        out += [f'Fewer than {THIN_HISTORY} commits in the window: read the history sections as hints only.', '']
 
     out += ['## Scoreboard', '']
     before = (baseline or {}).get('scoreboard') or {}
@@ -1019,18 +1137,32 @@ def main(argv=None):
     if args.check and not args.rules:
         parser.error('--check needs --rules')
 
-    result, edges = scan(args.path, since=args.since, depth=args.depth)
-    broken = None
-    if args.rules:
-        with open(args.rules, encoding='utf-8') as handle:
-            broken = check_rules(handle.read(), result, edges)
-        result['scoreboard']['rule_violations'] = len(broken)
-        result['rule_violations'] = broken
+    if hasattr(sys.stdout, 'reconfigure'):  # paths are UTF-8 whatever the console's code page is (Windows)
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
+    def read(path, what):
+        try:
+            with open(path, encoding='utf-8') as handle:
+                return handle.read()
+        except OSError as problem:
+            parser.error(f'cannot read the {what} file {path}: {problem.strerror}')
+
+    rules = read(args.rules, 'rules') if args.rules else None
     baseline = None
     if args.baseline:
-        with open(args.baseline, encoding='utf-8') as handle:
-            baseline = json.load(handle)
+        try:
+            baseline = json.loads(read(args.baseline, 'baseline'))
+        except ValueError:
+            parser.error(f'the baseline file {args.baseline} is not JSON; pass the scan.json a previous run saved')
+
+    result, edges = scan(args.path, since=args.since, depth=args.depth)
+    broken = None
+    if rules is not None:
+        broken = check_rules(rules, result, edges)
+        result['scoreboard']['rule_violations'] = len(broken)
+        result['rule_violations'] = broken
     if args.json_out:
+        os.makedirs(os.path.dirname(os.path.abspath(args.json_out)), exist_ok=True)
         with open(args.json_out, 'w', encoding='utf-8') as handle:
             json.dump(result, handle, indent=1)
             handle.write('\n')

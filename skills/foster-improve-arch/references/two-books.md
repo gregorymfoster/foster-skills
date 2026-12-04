@@ -25,6 +25,8 @@ Three more things both books hold:
 
 ## Where they pull apart, and the ruling
 
+These are defaults. A project's own house rulings, recorded in its ledger, come first.
+
 **1. Small pieces or deep ones.** CA's principles split by reason to change (SRP, ISP); PoSD warns that splitting makes shallow modules and "classitis". They agree more than it looks: SRP in CA is "a module should be responsible to one, and only one, actor", which is about who asks for changes, not about size.
 *Ruling:* split along reasons to change, never by line count. After a split, each piece must still be deep. If two pieces can only be understood together, the split was wrong.
 

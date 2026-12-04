@@ -1,11 +1,18 @@
 # The review, the ledger and the rules file
 
+Contents:
+
+- Where the files live
+- `review.md`: the template, the rules for proposals, a filled-in proposal
+- `ledger.md`: rules we hold, house rulings, proposals and their status, the scoreboard
+- `rules.txt`: the rules the scanner checks, and how to check them
+
 Three files live in the project under `docs/arch/` (or the project's existing architecture docs folder, if it has one):
 
 ```
 docs/arch/
   ledger.md             the standing record: rules, proposals and their status, scoreboard over time
-  rules.txt             the rules the scanner checks (only once Greg has accepted one)
+  rules.txt             the rules the scanner checks (only once the user has accepted one)
   2026-12-04/
     review.md           this run's review
     scan.json           this run's numbers, the next run's baseline
@@ -13,7 +20,7 @@ docs/arch/
 
 ## review.md
 
-Greg skims. Lead with the answer, keep to the word limits, and explain each point so that someone who has read neither book follows it. Say what hurts and what gets easier; the principle is a tag at the end, not the argument.
+The reader skims. Lead with the answer, keep to the word limits, and explain each point so that someone who has read neither book follows it. Say what hurts and what gets easier; the principle is a tag at the end, not the argument.
 
 ```markdown
 # Architecture review: <project>, <date>
@@ -57,9 +64,9 @@ Things that look wrong and aren't worth fixing now, each with the reason: rarely
 
 One line each for ideas that didn't make the cut.
 
-## Questions for Greg
+## Questions for you
 
-At most three, and only decisions that are his: where the product is going, which decides what the architecture should bend toward.
+At most three, and only decisions that belong to the user: where the product is going, which decides what the architecture should bend toward.
 ```
 
 Rules for the proposals:
@@ -102,13 +109,21 @@ Create it on the first run and update it every run. It is how the bar holds: the
 | Nothing in `src/core/` imports from `src/ui/` or `src/db/` | 2026-12-04 | `docs/arch/rules.txt` |
 | One name for a reader's saved book: "copy" | 2026-12-04 | review (not automatic) |
 
+## House rulings
+
+Judgments the user has made on principle. They come before the rulings in the skill's two-books.md.
+
+| Ruling | Since | In their words |
+|---|---|---|
+| Wrap every vendor SDK, even a stable one | 2026-12-04 | "We have swapped providers twice. Always wrap." |
+
 ## Proposals
 
 | # | Proposal | Raised | Status | Note |
 |---|---|---|---|---|
 | 1 | Give the deck format one owner | 2026-12-04 | done | a1b2c3d |
 | 2 | Wrap the storage SDK in one module | 2026-12-04 | accepted | first step landed |
-| 3 | Split `sync.ts` by reason to change | 2026-12-04 | declined | Greg: rewrite planned in Q1 |
+| 3 | Split `sync.ts` by reason to change | 2026-12-04 | declined | "Rewrite planned in Q1" |
 
 ## Scoreboard
 
@@ -117,11 +132,11 @@ Create it on the first run and update it every run. It is how the bar holds: the
 | 2026-12-04 | 1 / 3 | 2 | 4 | 31% | 62% | 906 |
 ```
 
-Status is one of: **proposed**, **accepted**, **done** (with the commit), **declined** (with Greg's reason, in his words), **dropped** (no longer applies, and why). Never delete a row. Don't raise a declined idea again unless the evidence changed, and then say what changed.
+Status is one of: **proposed**, **accepted**, **done** (with the commit), **declined** (with the user's reason, in their words), **dropped** (no longer applies, and why). Never delete a row. Don't raise a declined idea again unless the evidence changed, and then say what changed.
 
 ## rules.txt
 
-A rule is a sentence the project has agreed is always true. Add one only after Greg accepts the proposal behind it. One per line; `#` starts a comment.
+A rule is a sentence the project has agreed is always true. Add one only after the user accepts the proposal behind it. One per line; `#` starts a comment.
 
 ```
 # The core knows nothing of the edges.
@@ -135,4 +150,4 @@ no-cycles
 - `A !-> B`: no file matching `A` may import a file matching `B`. `**` crosses folders, `*` stays inside one, and a trailing `/` means everything below.
 - `no-cycles`: no dependency cycles between components. `no-file-cycles`: none between files.
 
-Check them with `python3 <skill-directory>/scripts/arch_scan.py <project> --rules docs/arch/rules.txt --check`, which prints only the broken rules and exits 1 when there are any. Where the language can enforce a rule itself (private or internal visibility, separate packages or targets, a lint rule such as `no-restricted-imports`), prefer that: the compiler never forgets (CA 34). Rules the scanner can't check (naming, "errors are handled in one place") stay in the ledger marked "review" and get checked by reading.
+Check them with `python3 <skill-folder>/scripts/arch_scan.py <project> --rules docs/arch/rules.txt --check`, which prints only the broken rules and exits 1 when there are any. Where the language can enforce a rule itself (private or internal visibility, separate packages or targets, a lint rule such as `no-restricted-imports`), prefer that: the compiler never forgets (CA 34). Rules the scanner can't check (naming, "errors are handled in one place") stay in the ledger marked "review" and get checked by reading.
