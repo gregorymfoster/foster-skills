@@ -4,8 +4,6 @@ Personal agent skills, one directory per skill under `skills/`. The repository i
 
 ## Skills
 
-- `foster-grill`: stress-tests a plan one question at a time, explains the
-  tradeoffs, and records the user's decisions.
 - `foster-research-paper`: pipeline from a research question to a cited,
   illustrated research essay, delivered as an artifact in the AI app you are
   running in.
@@ -18,9 +16,6 @@ Personal agent skills, one directory per skill under `skills/`. The repository i
   surprises, data problems, progress toward the goal), and thinks like a PM:
   mocks of what to build next for your reaction, and the questions for users
   that would teach us the most.
-- `foster-fuzz`: drives an app's real UI like a crowd of realistic users,
-  through every flow and state it can reach, and reports the bugs and UI/UX
-  problems it finds with screenshots and repro steps.
 - `foster-assess-business`: a full validation battery for a business idea:
   market size, competitors, adoption, business model, founder fit, why-now,
   and the testing frameworks (assumption mapping, pretotype experiments,
@@ -36,16 +31,7 @@ Personal agent skills, one directory per skill under `skills/`. The repository i
   `foster-assess-business`. Reads the same private `founders.md` and
   `principles.md`.
 
-- `foster-improve-arch`: reviews any codebase's architecture against *Clean
-  Architecture* and *A Philosophy of Software Design*. Measures the import graph
-  and a year of git history (hotspots, changes that spread, files that change
-  together with no import between them, cycles, dependencies that point the
-  wrong way), reads where the work actually happens, rates eight lenses, and
-  returns three to seven ranked proposals, each with evidence, a sketch and a
-  first step. Keeps a ledger and a checkable rules file in the project so the
-  bar holds between runs. The scanner is one Python file (3.8 or later, no
-  packages) that reads Python, JavaScript and TypeScript, Go, Rust, Swift, Java,
-  Kotlin, C#, C and C++, PHP, Ruby and Dart.
+The software engineering skills (`foster-improve-arch`, `foster-fuzz` and `foster-grill`) moved to [foster-stack](https://github.com/gregorymfoster/foster-stack), a workflow for running large engineering projects.
 
 ## Install
 
@@ -97,7 +83,7 @@ The skills follow the open [Agent Skills](https://agentskills.io) format, so an 
 
 ```bash
 mkdir -p ~/.agents/skills
-ln -s "$(pwd)/skills/foster-improve-arch" ~/.agents/skills/foster-improve-arch
+ln -s "$(pwd)/skills/foster-draft-review" ~/.agents/skills/foster-draft-review
 ```
 
 **claude.ai**

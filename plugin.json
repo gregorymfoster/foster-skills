@@ -2,8 +2,8 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "foster-skills",
   "displayName": "Foster Skills",
-  "version": "2.13.0",
-  "description": "Personal agent skills for stress-testing plans, writing research posts, reviewing drafts, running project check-ins, fuzz-testing app interfaces, reviewing software architecture, and generating and assessing startup ideas.",
+  "version": "3.0.0",
+  "description": "Personal agent skills for writing research posts, reviewing drafts, running project check-ins, and generating and assessing startup ideas.",
   "author": {
     "name": "Greg Foster"
   },
@@ -15,8 +15,6 @@
     "writing",
     "research",
     "project-management",
-    "testing",
-    "architecture",
     "startups",
     "foster-skills"
   ]
